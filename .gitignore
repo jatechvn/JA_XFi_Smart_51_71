@@ -1,0 +1,5 @@
+/target/
+/dist/
+*.bak
+# Bundled third-party installer kept locally for offline All-in-One packaging
+/vendor/EqualizerAPO-x64-1.4.2.exe

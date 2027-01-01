@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/shared-ipc",
+    "crates/vst-dll",
+    "crates/tray-app",
+]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
