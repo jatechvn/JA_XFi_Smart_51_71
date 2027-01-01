@@ -1,5 +1,6 @@
 /target/
 /dist/
+/backup/
 # Test packages that must not be mistaken for a release
 /dist-rc/
 *.bak
