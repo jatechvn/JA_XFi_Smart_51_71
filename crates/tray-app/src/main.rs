@@ -26,16 +26,17 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
 };
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect,
     GetMessageW, GetWindowLongPtrW, KillTimer, LoadCursorW, LoadImageW, PostMessageW,
     PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWLP_USERDATA, IDC_ARROW,
     IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MB_ICONWARNING, MSG, SWP_NOACTIVATE, SWP_NOZORDER,
-    SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
-    WM_ENDSESSION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    SW_HIDE, SW_SHOWNORMAL, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+    WM_DPICHANGED, WM_ENDSESSION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use xfi_shared_ipc::config::{PersistedConfig, CONFIG_PATH};
 use xfi_shared_ipc::shm::ShmClient;
@@ -44,16 +45,18 @@ use xfi_shared_ipc::{ControlMode, ControlState, SharedState, TelemetrySnapshot, 
 use i18n::{strings, Lang};
 use popup::{
     apply_win11_style, paint_popup, position_bottom_right, HitTarget, PopupLayout, UiFonts,
+    WEBSITE_URL,
 };
 use prefs::{
     windows_apps_use_light_theme, windows_system_uses_light_theme, LangPref, ThemePref, UiPrefs,
 };
 use theme::UiPalette;
 use tray::{
-    show_context_menu, IconKind, TrayIcon, IDM_AUTOSTART, IDM_EXIT, IDM_LANG_AUTO, IDM_LANG_EN,
-    IDM_LANG_VI, IDM_LANG_ZH, IDM_MODE_AUTO, IDM_MODE_BYPASS, IDM_MODE_FORCE_51, IDM_MODE_FORCE_71,
-    IDM_SHOW_POPUP, IDM_THEME_AUTO, IDM_THEME_DARK, IDM_THEME_LIGHT, IDM_THRESH_60, IDM_THRESH_72,
-    IDM_THRESH_84, IDM_UNLATCH_1500, IDM_UNLATCH_2500, IDM_UNLATCH_5000, WM_TRAYICON,
+    show_context_menu, IconKind, TrayIcon, IDM_ABOUT, IDM_AUTOSTART, IDM_EXIT, IDM_LANG_AUTO,
+    IDM_LANG_EN, IDM_LANG_VI, IDM_LANG_ZH, IDM_MODE_AUTO, IDM_MODE_BYPASS, IDM_MODE_FORCE_51,
+    IDM_MODE_FORCE_71, IDM_SHOW_POPUP, IDM_THEME_AUTO, IDM_THEME_DARK, IDM_THEME_LIGHT,
+    IDM_THRESH_60, IDM_THRESH_72, IDM_THRESH_84, IDM_UNLATCH_1500, IDM_UNLATCH_2500,
+    IDM_UNLATCH_5000, WM_TRAYICON,
 };
 
 #[link(name = "user32")]
@@ -200,6 +203,7 @@ struct VisualSig {
     instances: u32,
     is_dark: bool,
     lang: Lang,
+    about_open: bool,
 }
 
 struct AppState {
@@ -215,6 +219,7 @@ struct AppState {
     snap: TelemetrySnapshot,
     live: bool,
     visible: bool,
+    about_open: bool,
     tracking_mouse: bool,
     hover: HitTarget,
     last_heartbeat: u64,
@@ -268,6 +273,7 @@ impl AppState {
             snap,
             live: false,
             visible: false,
+            about_open: false,
             tracking_mouse: false,
             hover: HitTarget::None,
             last_heartbeat: 0,
@@ -318,6 +324,7 @@ impl AppState {
             instances: self.snap.active_instances,
             is_dark: self.is_dark,
             lang: self.lang,
+            about_open: self.about_open,
         }
     }
 
@@ -591,6 +598,7 @@ fn do_hide_popup(cell: &RefCell<AppState>, hwnd: HWND) {
             false
         } else {
             app.visible = false;
+            app.about_open = false;
             app.hover = HitTarget::None;
             app.tracking_mouse = false;
             app.set_timer_mode(false);
@@ -601,6 +609,29 @@ fn do_hide_popup(cell: &RefCell<AppState>, hwnd: HWND) {
         unsafe {
             ShowWindow(hwnd, SW_HIDE);
         }
+    }
+}
+
+fn do_show_about(cell: &RefCell<AppState>, hwnd: HWND) {
+    if let Ok(mut app) = cell.try_borrow_mut() {
+        app.about_open = true;
+        app.hover = HitTarget::None;
+    }
+    do_show_popup(cell, hwnd);
+}
+
+fn open_website_url(hwnd: HWND) {
+    let op = to_wide_null("open");
+    let url = to_wide_null(WEBSITE_URL);
+    unsafe {
+        ShellExecuteW(
+            hwnd,
+            op.as_ptr(),
+            url.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        );
     }
 }
 
@@ -711,7 +742,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_COMMAND => {
             let id = wp & 0xFFFF;
             if id == IDM_SHOW_POPUP {
+                if let Ok(mut app) = cell.try_borrow_mut() {
+                    app.about_open = false;
+                }
                 do_show_popup(cell, hwnd);
+            } else if id == IDM_ABOUT {
+                do_show_about(cell, hwnd);
             } else if id == IDM_EXIT {
                 DestroyWindow(hwnd);
             } else if let Ok(mut app) = cell.try_borrow_mut() {
@@ -756,7 +792,21 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_KEYDOWN => {
             if wp == (VK_ESCAPE as usize) {
-                do_hide_popup(cell, hwnd);
+                let closed_about = if let Ok(mut app) = cell.try_borrow_mut() {
+                    if app.about_open {
+                        app.about_open = false;
+                        app.hover = HitTarget::None;
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !closed_about {
+                    do_hide_popup(cell, hwnd);
+                }
             }
             0
         }
@@ -766,7 +816,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             GetClientRect(hwnd, &mut cr);
             let layout =
                 PopupLayout::compute(cr.right - cr.left, cr.bottom - cr.top, window_scale(hwnd));
-            let hit = layout.hit_test(x, y);
+            let about_open = cell.try_borrow().ok().is_some_and(|a| a.about_open);
+            let hit = layout.hit_test(x, y, about_open);
             let need_track = {
                 if let Ok(mut app) = cell.try_borrow_mut() {
                     let nt = !app.tracking_mouse;
@@ -810,8 +861,27 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             GetClientRect(hwnd, &mut cr);
             let layout =
                 PopupLayout::compute(cr.right - cr.left, cr.bottom - cr.top, window_scale(hwnd));
-            match layout.hit_test(x, y) {
+            let about_open = cell.try_borrow().ok().is_some_and(|a| a.about_open);
+            match layout.hit_test(x, y, about_open) {
                 HitTarget::CloseBtn => do_hide_popup(cell, hwnd),
+                HitTarget::InfoBtn => {
+                    if let Ok(mut app) = cell.try_borrow_mut() {
+                        app.about_open = !app.about_open;
+                        app.hover = HitTarget::None;
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                }
+                HitTarget::AboutBackBtn => {
+                    if let Ok(mut app) = cell.try_borrow_mut() {
+                        app.about_open = false;
+                        app.hover = HitTarget::None;
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                }
+                HitTarget::WebsiteLink => {
+                    open_website_url(hwnd);
+                    do_hide_popup(cell, hwnd);
+                }
                 HitTarget::ThemeBtn => {
                     if let Ok(mut app) = cell.try_borrow_mut() {
                         let next = match app.prefs.theme {
@@ -854,6 +924,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         display_in_rms,
                         display_out_rms,
                         hover,
+                        about_open,
                         ..
                     } = &mut *app;
                     paint_popup(
@@ -871,6 +942,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         display_in_rms,
                         display_out_rms,
                         *hover,
+                        *about_open,
                     );
                 }
             }

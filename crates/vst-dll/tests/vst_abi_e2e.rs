@@ -92,7 +92,7 @@ fn make_buffers(frames: usize) -> Vec<Vec<f32>> {
     (0..8).map(|_| vec![0.0f32; frames]).collect()
 }
 
-/// The plugin reports 1.2.2 as 1220.
+/// The plugin reports 1.2.3 as 1230.
 fn vst_version(crate_version: &str) -> isize {
     crate_version
         .split('.')
@@ -223,7 +223,32 @@ fn vst_abi_real_dll_isolated_shm_modes_inplace_and_accumulating() {
         assert!((snap.out_peak[0] - 0.55).abs() < 1e-4);
         assert!((snap.in_peak[0] - 0.30).abs() < 1e-4);
 
-        // 4. The first instance owns telemetry but stops processing, like a host
+        // 4. Auto names what it passes through, and changes no sample of it
+        client.state().apply_control(ControlMode::Auto, 2500, -720);
+        for (rear_gain, expected) in [
+            (0.0_f32, ActiveState::Auto51Native),
+            (0.5, ActiveState::Auto71Latched),
+        ] {
+            const FRAMES: usize = 4_800;
+            let tone = |frame: usize| {
+                0.3 * (core::f32::consts::TAU * 440.0 * (frame as f32) / 48_000.0).sin()
+            };
+            let mut film = make_buffers(FRAMES);
+            film[2].fill(0.2);
+            for (ch, gain) in [(4, rear_gain), (5, rear_gain), (6, 1.0), (7, -1.0)] {
+                film[ch] = (0..FRAMES).map(|frame| gain * tone(frame)).collect();
+            }
+            let mut played = make_buffers(FRAMES);
+            let film_p: [*const f32; 8] = core::array::from_fn(|ch| film[ch].as_ptr());
+            let played_p: [*mut f32; 8] = core::array::from_fn(|ch| played[ch].as_mut_ptr());
+            proc_rep(effect, film_p.as_ptr(), played_p.as_ptr(), FRAMES as i32);
+            let snap = client.state().read_snapshot();
+            assert_eq!(snap.active_state, expected);
+            assert!(snap.latched_71);
+            assert!(played == film, "{expected:?} changed the audio");
+        }
+
+        // 5. The first instance owns telemetry but stops processing, like a host
         // that was killed. The second one must take over within its own callback.
         let second = main_fn(ptr::null());
         assert!(!second.is_null());

@@ -1,6 +1,28 @@
 # Changelog
 
-## [v1.2.2] - Bản thử, chưa phát hành
+## [v1.2.3] - 2027-01-02
+
+### 🔊 Plugin
+- **Chốt 7.1 bị giữ lại khi xem phim 5.1:** sau khi đổi từ track 7.1 sang 5.1, chế độ Auto từng giữ chốt 7.1 đến khi phim im hẳn 2,5 giây. Giờ chốt tự nhả khi `RL/RR` có tiếng đủ 8 giây mà `SL/SR` vẫn im. Cảnh chỉ có thoại không được tính, và bộ đếm bắt đầu lại khi `SL/SR` có tiếng.
+- **Phân biệt 5.1 chuẩn và 7.1:** phim 5.1 đã có sẵn surround ở `SL/SR` (ví dụ phát bằng Stremio) từng bị gọi là 7.1. Giờ chỉ gọi là 7.1 khi `RL/RR` cũng có tiếng. Âm thanh không đổi.
+
+### 🖥️ Tray
+- **Trạng thái mới `Auto 5.1 Native`:** số 5 màu xanh cyan trên biểu tượng, kèm nhãn trong Popup và tooltip. `Auto 7.1 Latch` đổi tên thành `Auto 7.1 Native`.
+- **Popup:** hiện đếm ngược trong 4 giây cuối trước khi nhả chốt. Dòng tỷ lệ chuyển hướng `0%` và dòng nhả chốt không còn ghi "7.1" cho mọi nguồn.
+- **Màn hình Giới thiệu (About) & nhãn phiên bản:** hiển thị số phiên bản trên tiêu đề Popup, thêm nút `i` mở thẻ Giới thiệu (tác giả JA-Tech, liên kết `https://jatechvn.com`) và mục tương ứng trong menu chuột phải.
+
+### ⚠️ Giới hạn
+- Khi âm lượng trong trình phát rất nhỏ (khoảng 5%), nhiều đoạn Rear nằm dưới ngưỡng `-72 dBFS` nên chốt nhả chậm hơn.
+- Trước khi loa Side có tiếng lần đầu, Popup vẫn ghi `Auto 5.1→Side` vì chưa đủ dữ liệu để phân biệt.
+- Nếu chuyển thẳng từ phim 7.1 sang phim 5.1 chuẩn mà không có khoảng lặng, tên 7.1 còn giữ đến 60 giây có tiếng ở Side.
+- DLL 1.2.3 cần Tray 1.2.3: Tray cũ hiện "Idle" khi phát phim 5.1 chuẩn.
+
+### 🔍 Cần kiểm tra trước khi phát hành
+- Đổi track 7.1 sang 5.1 trong khi phát phim trên X-Fi.
+- Biểu tượng và nhãn khi phát phim 5.1 chuẩn bằng Stremio.
+- Các mục còn lại của phần "Cần kiểm tra trước khi phát hành" ở 1.2.2.
+
+## [v1.2.2] - 2027-01-01
 
 ### 🛠️ Cài đặt và gỡ cài đặt
 - **Cấu hình Equalizer APO:** trình cài không còn thay filter của bạn trong `config.txt`. Nó chỉ thêm một khối có đánh dấu, và khi gỡ chỉ xóa phần do nó ghi. Nếu file còn nguyên mẫu mặc định của Equalizer APO, các dòng mẫu được cất trong khối đó và trả lại khi gỡ. Hỗ trợ file UTF-8, UTF-16 có BOM và ANSI.

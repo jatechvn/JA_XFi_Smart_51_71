@@ -41,11 +41,24 @@ const SIDE_MIN_SWINGS: u32 = 3;
 const SIDE_SWING_GAP_SECS: f32 = 0.003;
 // Longer than a half cycle of the lowest audible tone (16 Hz = 31 ms).
 const SIDE_SWING_EXPIRY_SECS: f32 = 0.040;
+// Ends a 7.1 latch left over from earlier audio, for example after switching a film from
+// its 7.1 to its 5.1 track. The silence and stereo timeouts never run out while a 5.1
+// film keeps playing. Counts only time in which the rear is heard and the sides are not.
+// 84 minutes sampled from four real 7.1 films never had more than 1.8 s of it.
+const REAR_ONLY_UNLATCH_SECS: f64 = 8.0;
+// The popup shows only this last part of it. Short pauses of the sides are normal in 7.1
+// and must not make a countdown flash.
+const REAR_ONLY_COUNTDOWN_SECS: f64 = 4.0;
+// Names a latched source 7.1 once rear and sides have been heard together this long.
+const REAR_CONFIRM_SECS: f64 = 0.010;
+// Names it 5.1 again after this much side audio without the rear. Long, because real 7.1
+// films have such passages (26 s in one of them) and a late name does no harm.
+const REAR_ABSENT_SECS: f64 = 60.0;
 const HEADROOM_KNEE: f32 = 0.95;
 const HEADROOM_RANGE: f32 = 1.0 - HEADROOM_KNEE; // 0.05
 const PEAK_RELEASE_SECS: f32 = 0.080;
 const DEFAULT_SAMPLE_RATE: f32 = DEFAULT_SAMPLE_RATE_HZ as f32;
-const PLUGIN_VERSION: i32 = 1220;
+const PLUGIN_VERSION: i32 = 1230;
 
 // Channel indices (Windows WAVEFORMATEXTENSIBLE / Equalizer APO order)
 const CH_L: usize = 0;
@@ -219,6 +232,38 @@ struct SideTiming {
     swing_expiry: u32,
 }
 
+/// Tells 7.1 from a 5.1 source that already plays on the sides. This only names the source
+/// for the Tray: both pass through unchanged.
+#[derive(Clone, Copy, Default)]
+struct RearPresence {
+    heard_secs: f64,
+    absent_secs: f64,
+    is_confirmed: bool,
+}
+
+impl RearPresence {
+    #[inline]
+    fn step(&mut self, side_active: bool, rear_active: bool, dt_secs: f64) {
+        match (side_active, rear_active) {
+            (true, true) => {
+                self.absent_secs = 0.0;
+                self.heard_secs += dt_secs;
+                self.is_confirmed |= self.heard_secs >= REAR_CONFIRM_SECS;
+            }
+            (true, false) => {
+                self.absent_secs += dt_secs;
+                if self.absent_secs >= REAR_ABSENT_SECS {
+                    *self = Self::default();
+                }
+            }
+            // Without the sides this can be a 5.1 film after a 7.1 one, so it confirms nothing.
+            (false, true) => self.absent_secs = 0.0,
+            // Dialogue alone says nothing about the layout.
+            (false, false) => {}
+        }
+    }
+}
+
 struct SmartRouterState {
     sample_rate: f32,
     dt_secs: f64,
@@ -229,6 +274,7 @@ struct SmartRouterState {
     silence_secs: f64,
     stereo_unlatch_limit_secs: f64,
     stereo_only_secs: f64,
+    rear_only_secs: f64,
     side_attack_limit: u32,
     side_attack_score: u32,
     side_timing: SideTiming,
@@ -236,6 +282,7 @@ struct SmartRouterState {
     fade_step: f32,
     redirect_mix: f32, // 1.0 = redirect RL/RR -> SL/SR, 0.0 = native 7.1 passthrough
     latched_71: bool,
+    rear_presence: RearPresence,
     last_control_raw: u64,
     meter_in_peak: [f32; NUM_CHANNELS],
     meter_out_peak: [f32; NUM_CHANNELS],
@@ -254,6 +301,7 @@ impl SmartRouterState {
             silence_secs: 0.0,
             stereo_unlatch_limit_secs: 5.0,
             stereo_only_secs: 0.0,
+            rear_only_secs: 0.0,
             side_attack_limit: 1,
             side_attack_score: 0,
             side_timing: SideTiming::default(),
@@ -265,6 +313,7 @@ impl SmartRouterState {
                 1.0
             },
             latched_71: false,
+            rear_presence: RearPresence::default(),
             last_control_raw: 0,
             meter_in_peak: [0.0; NUM_CHANNELS],
             meter_out_peak: [0.0; NUM_CHANNELS],
@@ -313,15 +362,17 @@ impl SmartRouterState {
         } else {
             DEFAULT_SAMPLE_RATE
         };
-        // Preserve accumulated silence_secs & stereo_only_secs across sample-rate changes!
+        // Preserve the accumulated unlatch counters across sample-rate changes!
         self.recompute_timings();
     }
 
     #[inline]
     fn reset_detectors(&mut self) {
         self.latched_71 = false;
+        self.rear_presence = RearPresence::default();
         self.silence_secs = 0.0;
         self.stereo_only_secs = 0.0;
+        self.rear_only_secs = 0.0;
         self.side_attack_score = 0;
         self.side_detectors = [SideDetector::default(); 2];
     }
@@ -381,6 +432,11 @@ impl SmartRouterState {
                     side_active |= detector.step(sample, threshold, &self.side_timing);
                     side_swinging |= detector.swings >= SIDE_MIN_SWINGS;
                 }
+                let rear_active = rl.abs() > threshold || rr.abs() > threshold;
+                if self.latched_71 {
+                    self.rear_presence
+                        .step(side_active, rear_active, self.dt_secs);
+                }
 
                 if side_active {
                     if !self.latched_71 {
@@ -396,19 +452,26 @@ impl SmartRouterState {
                     } else {
                         self.silence_secs = 0.0;
                         self.stereo_only_secs = 0.0;
+                        self.rear_only_secs = 0.0;
                     }
                 } else if !self.latched_71 {
                     self.side_attack_score = self.side_attack_score.saturating_sub(SIDE_MISS_DEC);
                 } else {
-                    let multichannel_active = c.abs() > threshold
-                        || lfe.abs() > threshold
-                        || rl.abs() > threshold
-                        || rr.abs() > threshold;
+                    let multichannel_active =
+                        rear_active || c.abs() > threshold || lfe.abs() > threshold;
                     let front_lr_active = l.abs() > threshold || r.abs() > threshold;
 
                     if multichannel_active {
                         self.silence_secs = 0.0;
                         self.stereo_only_secs = 0.0;
+                        // Dialogue alone says nothing about the layout, so it neither
+                        // counts nor restarts the count.
+                        if rear_active {
+                            self.rear_only_secs += self.dt_secs;
+                            if self.rear_only_secs >= REAR_ONLY_UNLATCH_SECS {
+                                self.reset_detectors();
+                            }
+                        }
                     } else if front_lr_active {
                         self.silence_secs = 0.0;
                         self.stereo_only_secs += self.dt_secs;
@@ -488,7 +551,12 @@ impl SmartRouterState {
         } else if self.stereo_only_secs > 0.0 {
             (self.stereo_unlatch_limit_secs - self.stereo_only_secs).max(0.0)
         } else {
-            0.0
+            let rem_rear = REAR_ONLY_UNLATCH_SECS - self.rear_only_secs;
+            if rem_rear <= REAR_ONLY_COUNTDOWN_SECS {
+                rem_rear.max(0.0)
+            } else {
+                0.0
+            }
         };
         (rem_secs * 1000.0).ceil().max(0.0) as u32
     }
@@ -562,8 +630,10 @@ impl SmartRouterState {
             ControlMode::Force71Native => ActiveState::Force71,
             ControlMode::Force51ToSide => ActiveState::Force51ToSide,
             ControlMode::Auto => {
-                if self.latched_71 {
+                if self.latched_71 && self.rear_presence.is_confirmed {
                     ActiveState::Auto71Latched
+                } else if self.latched_71 {
+                    ActiveState::Auto51Native
                 } else if !any_in {
                     ActiveState::Idle
                 } else if !any_surround_in {
@@ -1187,6 +1257,178 @@ mod tests {
         assert!(!s.latched_71);
         let out = run_block(&mut s, 2_000, [0.0, 0.0, 0.0, 0.0, 0.5, -0.5, 0.0, 0.0]);
         assert_eq!(out, [0.0, 0.0, 0.5, -0.5]);
+    }
+
+    const REAR_ONLY: [f32; 8] = [0.1, 0.1, 0.1, 0.0, 0.3, -0.2, 0.0, 0.0];
+    const DIALOGUE: [f32; 8] = [0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0];
+
+    fn latched_state(sr: f32) -> SmartRouterState {
+        let mut s = SmartRouterState::new_standalone(sr);
+        run_sine_side(&mut s, sr, 440.0, 0.3, (sr * 0.05) as usize);
+        assert!(s.latched_71);
+        s
+    }
+
+    fn run_secs(state: &mut SmartRouterState, secs: f32, inp: [f32; 8]) -> [f32; 4] {
+        let frames = (state.sample_rate * secs).round() as usize;
+        run_block(state, frames, inp)
+    }
+
+    #[test]
+    fn a_71_latch_left_over_from_another_track_ends_during_a_51_film() {
+        for (rl, rr) in [(0.3, -0.2), (0.3, 0.0), (0.0, -0.2)] {
+            let film = [0.1, 0.1, 0.1, 0.0, rl, rr, 0.0, 0.0];
+            let mut s = latched_state(48_000.0);
+            run_secs(&mut s, 7.9, film);
+            assert!(s.latched_71);
+            let out = run_secs(&mut s, 0.2, film);
+            assert!(!s.latched_71);
+            assert_eq!(out, [0.0, 0.0, rl, rr]);
+        }
+    }
+
+    #[test]
+    fn dialogue_pauses_the_rear_only_count() {
+        let mut s = latched_state(8_000.0);
+        run_secs(&mut s, 600.0, DIALOGUE);
+        assert!(s.latched_71);
+        run_secs(&mut s, 10.0, [0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0]);
+        assert!(s.latched_71);
+        run_secs(&mut s, 5.0, REAR_ONLY);
+        run_secs(&mut s, 60.0, DIALOGUE);
+        assert!(s.latched_71);
+        run_secs(&mut s, 2.9, REAR_ONLY);
+        assert!(s.latched_71);
+        run_secs(&mut s, 0.2, REAR_ONLY);
+        assert!(!s.latched_71);
+    }
+
+    #[test]
+    fn side_audio_or_a_mode_change_restarts_the_rear_only_count() {
+        let mut s = latched_state(48_000.0);
+        run_secs(&mut s, 7.0, REAR_ONLY);
+        run_sine_side(&mut s, 48_000.0, 440.0, 0.01, 500);
+        run_secs(&mut s, 7.9, REAR_ONLY);
+        assert!(s.latched_71);
+
+        s.mode = ControlMode::Force71Native;
+        run_secs(&mut s, 0.1, REAR_ONLY);
+        assert_eq!(s.rear_only_secs, 0.0);
+        s.mode = ControlMode::Auto;
+        run_sine_side(&mut s, 48_000.0, 440.0, 0.3, 2_000);
+        run_secs(&mut s, 7.9, REAR_ONLY);
+        assert!(s.latched_71);
+    }
+
+    #[test]
+    fn the_rear_only_count_survives_a_sample_rate_change() {
+        let mut s = latched_state(48_000.0);
+        run_secs(&mut s, 5.0, REAR_ONLY);
+        s.set_sample_rate(96_000.0);
+        run_secs(&mut s, 2.9, REAR_ONLY);
+        assert!(s.latched_71);
+        run_secs(&mut s, 0.2, REAR_ONLY);
+        assert!(!s.latched_71);
+    }
+
+    #[test]
+    fn the_rear_only_countdown_is_shown_for_the_last_four_seconds() {
+        let mut s = latched_state(48_000.0);
+        run_secs(&mut s, 3.9, REAR_ONLY);
+        assert_eq!(s.remaining_unlatch_ms(), 0);
+        run_secs(&mut s, 0.6, REAR_ONLY);
+        assert!((3_490..=3_510).contains(&s.remaining_unlatch_ms()));
+        run_secs(&mut s, 3.4, REAR_ONLY);
+        assert!((90..=110).contains(&s.remaining_unlatch_ms()));
+        run_secs(&mut s, 0.2, REAR_ONLY);
+        assert_eq!(s.remaining_unlatch_ms(), 0);
+    }
+
+    #[test]
+    fn ending_a_latch_by_rear_only_makes_no_step() {
+        let mut s = latched_state(48_000.0);
+        let mut last = run_secs(&mut s, 7.9, REAR_ONLY);
+        let mut largest = 0.0f32;
+        for _ in 0..9_600 {
+            let now = run_block(&mut s, 1, REAR_ONLY);
+            for ch in 0..4 {
+                largest = largest.max((now[ch] - last[ch]).abs());
+            }
+            last = now;
+        }
+        assert_eq!(last, [0.0, 0.0, 0.3, -0.2]);
+        // 0.3 faded over 20 ms at 48 kHz moves by 0.3 / 960 per sample.
+        assert!(largest < 0.3 / 900.0, "step of {largest}");
+    }
+
+    /// Plays a tone on the sides while the other channels hold `rest`.
+    fn run_side_secs(state: &mut SmartRouterState, secs: f32, rest: [f32; 6]) {
+        let sr = state.sample_rate;
+        for i in 0..(sr * secs).round() as usize {
+            let v = 0.3 * (core::f32::consts::TAU * 440.0 * (i as f32) / sr).sin();
+            let [l, r, c, lfe, rl, rr] = rest;
+            state.step_sample(l, r, c, lfe, rl, rr, v, v);
+        }
+    }
+
+    const FILM_51: [f32; 6] = [0.1, 0.1, 0.2, 0.1, 0.0, 0.0];
+    const FILM_71: [f32; 6] = [0.1, 0.1, 0.2, 0.1, 0.3, -0.2];
+
+    #[test]
+    fn only_rear_and_side_together_are_named_71() {
+        let mut s = SmartRouterState::new_standalone(48_000.0);
+        run_side_secs(&mut s, 60.0, FILM_51);
+        assert!(s.latched_71 && !s.rear_presence.is_confirmed);
+
+        for (rl, rr) in [(0.3, -0.2), (0.3, 0.0), (0.0, -0.2)] {
+            let mut s = SmartRouterState::new_standalone(48_000.0);
+            run_side_secs(&mut s, 0.1, [0.1, 0.1, 0.2, 0.1, rl, rr]);
+            assert!(s.latched_71 && s.rear_presence.is_confirmed);
+        }
+
+        let mut s = latched_state(48_000.0);
+        run_side_secs(&mut s, 0.008, FILM_71);
+        assert!(!s.rear_presence.is_confirmed, "a click is not a channel");
+    }
+
+    #[test]
+    fn a_71_film_keeps_its_name_while_the_rear_pauses() {
+        let mut s = latched_state(8_000.0);
+        run_side_secs(&mut s, 0.1, FILM_71);
+        for _ in 0..3 {
+            // The detector hears the sides for another 0.1 s after they stop.
+            run_side_secs(&mut s, 59.5, FILM_51);
+            run_secs(&mut s, 60.0, DIALOGUE);
+            assert!(s.rear_presence.is_confirmed);
+            // The rear alone is enough to start the pause over.
+            run_secs(&mut s, 0.1, REAR_ONLY);
+        }
+        run_side_secs(&mut s, 60.5, FILM_51);
+        assert!(s.latched_71 && !s.rear_presence.is_confirmed);
+        run_side_secs(&mut s, 0.1, FILM_71);
+        assert!(s.rear_presence.is_confirmed);
+    }
+
+    #[test]
+    fn a_51_back_film_after_a_51_side_one_is_never_named_71() {
+        let mut s = latched_state(48_000.0);
+        run_side_secs(&mut s, 1.0, FILM_51);
+        for _ in 0..90 {
+            run_secs(&mut s, 0.1, REAR_ONLY);
+            assert!(!s.rear_presence.is_confirmed);
+        }
+        assert!(!s.latched_71);
+    }
+
+    #[test]
+    fn the_end_of_a_latch_forgets_the_71_name() {
+        let mut s = latched_state(48_000.0);
+        run_side_secs(&mut s, 0.1, FILM_71);
+        assert!(s.rear_presence.is_confirmed);
+        run_secs(&mut s, 3.0, [0.0; 8]);
+        assert!(!s.latched_71);
+        run_side_secs(&mut s, 0.1, FILM_51);
+        assert!(s.latched_71 && !s.rear_presence.is_confirmed);
     }
 
     #[test]

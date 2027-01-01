@@ -6,7 +6,7 @@
 
 **Bộ định tuyến âm thanh thông minh độ trễ 0 ms: 5.1 Legacy (`RL/RR` → `SL/SR`) ↔ 7.1 Native cho Creative SB X-Fi**
 
-![Version](https://img.shields.io/badge/version-1.2.2-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.2.3-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Language](https://img.shields.io/badge/language-Rust-EA580C?style=flat-square)
 ![Latency](https://img.shields.io/badge/latency-0%20ms-10B981?style=flat-square)
@@ -32,8 +32,8 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
 
 **JA_XFi_Smart_51_71** giám sát tín hiệu `SL/SR` ngay trong `audiodg.exe` với **độ trễ bằng 0 ms**:
 - **Phát hiện 5.1 Legacy (có `RL/RR`, `SL/SR` im lặng):** tự động chuyển hướng mượt `RL/RR → SL/SR` kèm giới hạn mềm (soft-limit) chống méo/vỡ tiếng khi chồng lấp.
-- **Phát hiện 7.1 Native hoặc 5.1 Hiện đại (`SL/SR` có tín hiệu thực ổn định):** chốt chế độ passthrough 8 kênh độc lập, loại bỏ hoàn toàn DC offset, nhiễu nền nhỏ, tiếng click ngắn (< 10 ms) và mẫu `NaN/Inf`.
-- **Tự động nhả chốt (Unlatch):** tự quay về chế độ chuyển hướng sau khoảng thời gian im lặng tùy chỉnh (mặc định `2.5s`) hoặc khi chỉ còn tín hiệu 2.0 Stereo (`5s`).
+- **Phát hiện 7.1 Native hoặc 5.1 Hiện đại (`SL/SR` có tín hiệu thực ổn định):** hiện `Auto 7.1 Native` khi `RL/RR` cũng có tiếng, ngược lại hiện `Auto 5.1 Native`. Cả hai đều chốt chế độ passthrough 8 kênh độc lập, loại bỏ hoàn toàn DC offset, nhiễu nền nhỏ, tiếng click ngắn (< 10 ms) và mẫu `NaN/Inf`.
+- **Tự động nhả chốt (Unlatch):** tự quay về chế độ chuyển hướng sau khoảng thời gian im lặng tùy chỉnh (mặc định `2.5s`), khi chỉ còn tín hiệu 2.0 Stereo (`5s`), hoặc khi `RL/RR` có tiếng đủ `8s` mà `SL/SR` vẫn im (ví dụ sau khi đổi phim từ track 7.1 sang 5.1).
 - **2.0 Stereo & Bypass:** giữ nguyên từng bit gốc (bit-transparent, kể cả `-0.0`).
 
 ---
@@ -111,7 +111,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
 
 ### Gói All-in-One (Khuyến nghị)
 
-1. Giải nén toàn bộ file **`JA_XFi_Smart_51_71_AllInOne_v1.2.2.zip`** vào một thư mục trên máy.
+1. Giải nén toàn bộ file **`JA_XFi_Smart_51_71_AllInOne_v1.2.3.zip`** vào một thư mục trên máy.
 2. Double-click vào **`Install_AllInOne.cmd`** từ **phiên Windows bình thường**.
    > **Lưu ý quan trọng:** **Không** chọn *"Run as administrator"*. Launcher sẽ tự giữ bước cấu hình HKCU autostart và mở Tray trong phiên người dùng của bạn, chỉ gọi UAC riêng cho bước cài đặt hệ thống.
 3. Chọn **Yes** khi Windows hỏi quyền UAC. Trình cài đặt sẽ tự động:
@@ -124,7 +124,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
    - Khởi động lại dịch vụ `Audiosrv` và mở Tray App ở quyền thường (Medium IL).
 4. Nếu có lỗi ở bước hệ thống, cửa sổ gốc sẽ hiển thị rõ nguyên nhân, cảnh báo và đường dẫn log trong `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
 
-> **Khi nâng cấp từ v1.2.1 trở về trước:** Bắt buộc cài **cả** DLL và Tray App từ cùng gói `v1.2.2`. Phiên bản `1.2.2` sử dụng **SHM v2**, không tương thích với `v1.2.1`.
+> **Khi nâng cấp từ v1.2.1 trở về trước:** Bắt buộc cài **cả** DLL và Tray App từ cùng gói `v1.2.3`. Từ phiên bản `1.2.2` trở đi sử dụng **SHM v2**, không tương thích với `v1.2.1`.
 
 ### Kiểm tra sau khi cài bằng file mẫu
 
@@ -132,7 +132,7 @@ Nếu gói có kèm thư mục `test_samples\`, hãy phát thử 2 file WAV khi 
 
 | File mẫu | Kết quả mong đợi |
 | :--- | :--- |
-| `01_Test_51_Side_0x60F.wav` | Tín hiệu vào **SL/SR** → chốt **Auto 7.1 Latch** (phát thẳng ra loa Side) |
+| `01_Test_51_Side_0x60F.wav` | Tín hiệu vào **SL/SR** → giữ nguyên, phát thẳng ra loa Side (**Auto 5.1 Native**) |
 | `02_Test_51_Back_0x3F.wav` | Tín hiệu vào **RL/RR** → tự chuyển hướng sang **SL/SR** (**Auto 5.1→Side**, tỷ lệ chuyển hướng `100%`) |
 
 ---
@@ -144,7 +144,7 @@ Nếu gói có kèm thư mục `test_samples\`, hãy phát thử 2 file WAV khi 
 - **Click trái biểu tượng Tray:** Mở / ẩn cửa sổ theo dõi 8 kênh thời gian thực.
   - **Thanh chọn chế độ:** `Auto`, `7.1 Native`, `5.1 → Side`, `Bypass`.
   - **Nút trên thanh tiêu đề:** Thông tin (`i` → About), Đổi giao diện Sáng/Tối, Đóng (`×`).
-  - **Nút thời gian nhả chốt 7.1:** Chọn nhanh `1.5s`, `2.5s`, `5.0s`.
+  - **Nút thời gian nhả chốt:** Chọn nhanh `1.5s`, `2.5s`, `5.0s`.
 - **Click phải biểu tượng Tray:** Mở menu ngữ cảnh đầy đủ:
   - Chế độ định tuyến (`Auto (Thông minh)`, `Force 7.1 Native`, `Force 5.1 → Side`, `Bypass (Tắt tạm)`)
   - **Thời gian nhả chốt im lặng:** `1.5s`, `2.5s (Mặc định)`, `5.0s`
@@ -160,7 +160,8 @@ Nếu gói có kèm thư mục `test_samples\`, hãy phát thử 2 file WAV khi 
 | **`A`** | Xám xanh (`#64748B`) | Idle / Standby | Chờ `audiodg.exe` hoặc chưa có luồng âm thanh |
 | **`2`** | Xanh dương (`#0066FF`) | 2.0 Stereo | Tín hiệu stereo truyền thẳng nguyên bit |
 | **`5`** | Xanh ngọc (`#10B981`) | Auto 5.1→Side | Phát hiện 5.1 Legacy; đang chuyển hướng `RL/RR → SL/SR` |
-| **`7`** | Xanh cyan (`#06B6D4`) | Auto 7.1 Latch | Phát hiện tín hiệu `SL/SR` ổn định; đang passthrough 8 kênh |
+| **`5`** | Xanh cyan (`#06B6D4`) | Auto 5.1 Native | 5.1 chuẩn đã nằm sẵn ở `SL/SR`; giữ nguyên các kênh |
+| **`7`** | Xanh cyan (`#06B6D4`) | Auto 7.1 Native | `SL/SR` và `RL/RR` đều có tiếng; đang passthrough 8 kênh |
 | **`7`** | Tím (`#7C3AED`) | Force 7.1 | Cưỡng bức luôn giữ nguyên 7.1 Native |
 | **`5`** | Hổ phách (`#F59E0B`) | Force 5.1→Side | Cưỡng bức luôn chuyển hướng `RL/RR → SL/SR` |
 | **`B`** | Đỏ hồng (`#E11D48`) | Bypass | Tạm bỏ qua xử lý, truyền thẳng nguyên bit |
@@ -207,7 +208,7 @@ Nếu muốn gỡ luôn Equalizer APO hoặc xóa `config.ini`, mở PowerShell 
 
 - **Tray báo *"Chưa đổi được thiết lập"*:** Tài khoản hiện tại không có quyền ghi `C:\ProgramData\JA_XFi_Smart_51_71\config.ini` hoặc file đang bị chương trình khác khóa. Đóng chương trình đó và kiểm tra quyền file.
 - **Trình gỡ không bỏ hook Equalizer APO:** Nếu hook được tạo bằng `DeviceSelector.exe` hoặc bản cũ, trình gỡ sẽ giữ nguyên để tránh làm hỏng cấu hình kèm cảnh báo. Mở `C:\Program Files\EqualizerAPO\DeviceSelector.exe`, bỏ chọn **Creative SB X-Fi Speakers** rồi khởi động lại máy.
-- **Filter cũ từng bị bản v1.2.1 ghi đè:** Trình cài v1.2.2 tự phát hiện filter nằm trong `config.txt.orig` và trả lại khi gỡ (nếu `config.txt` chưa bị sửa thủ công).
+- **Filter cũ từng bị bản v1.2.1 ghi đè:** Trình cài từ v1.2.2 trở đi tự phát hiện filter nằm trong `config.txt.orig` và trả lại khi gỡ (nếu `config.txt` chưa bị sửa thủ công).
 - **Xem log cài/gỡ:** Kiểm tra thư mục `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
 - **Cập nhật driver âm thanh:** Xem thêm lưu ý đã biết trong [CHANGELOG.md](CHANGELOG.md) khi cập nhật driver rồi hook lại bằng `DeviceSelector.exe`.
 

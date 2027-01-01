@@ -7,10 +7,10 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
-    DeleteDC, DeleteObject, Ellipse, GetMonitorInfoW, LineTo, MonitorFromPoint, MoveToEx,
-    SelectObject, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, FF_DONTCARE, FW_BOLD,
-    FW_MEDIUM, FW_NORMAL, HDC, HFONT, MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS,
-    PS_SOLID, SRCCOPY,
+    DeleteDC, DeleteObject, Ellipse, GetMonitorInfoW, GetTextExtentPoint32W, LineTo,
+    MonitorFromPoint, MoveToEx, SelectObject, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, FF_DONTCARE, FW_BOLD, FW_MEDIUM, FW_NORMAL, HDC, HFONT, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, PS_SOLID, SRCCOPY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, SetWindowPos, SystemParametersInfoW, HWND_TOPMOST,
@@ -25,25 +25,33 @@ use crate::meter::{
 };
 use crate::theme::{rgb, UiPalette};
 
-pub const BASE_W: i32 = 420;
+pub const BASE_W: i32 = 436;
 pub const BASE_H: i32 = 468;
+pub const APP_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+pub const WEBSITE_URL: &str = "https://jatechvn.com";
 const DWMWCP_ROUND: i32 = 2;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum HitTarget {
     None,
+    InfoBtn,
     ThemeBtn,
     CloseBtn,
     Mode(ControlMode),
     Unlatch(u32),
+    WebsiteLink,
+    AboutBackBtn,
 }
 
 pub struct PopupLayout {
+    pub info_btn: RECT,
     pub theme_btn: RECT,
     pub close_btn: RECT,
     pub dock_rect: RECT,
     pub mode_btns: [(ControlMode, RECT); 4],
     pub card_rect: RECT,
+    pub website_btn: RECT,
+    pub about_back_btn: RECT,
     pub unlatch_btns: [(u32, RECT); 3],
 }
 
@@ -63,6 +71,12 @@ impl PopupLayout {
             left: close_btn.left - s(28),
             top: s(13),
             right: close_btn.left - s(4),
+            bottom: s(37),
+        };
+        let info_btn = RECT {
+            left: theme_btn.left - s(28),
+            top: s(13),
+            right: theme_btn.left - s(4),
             bottom: s(37),
         };
 
@@ -107,6 +121,20 @@ impl PopupLayout {
             bottom: h - s(88),
         };
 
+        let website_btn = RECT {
+            left: card_rect.left + s(14),
+            top: card_rect.top + s(152),
+            right: card_rect.right - s(14),
+            bottom: card_rect.top + s(190),
+        };
+
+        let about_back_btn = RECT {
+            left: card_rect.right - s(14) - s(166),
+            top: card_rect.bottom - s(14) - s(28),
+            right: card_rect.right - s(14),
+            bottom: card_rect.bottom - s(14),
+        };
+
         let unlatch_y = h - s(36);
         let unlatch_h = s(24);
         let ub_w = s(44);
@@ -129,25 +157,39 @@ impl PopupLayout {
         }
 
         Self {
+            info_btn,
             theme_btn,
             close_btn,
             dock_rect,
             mode_btns,
             card_rect,
+            website_btn,
+            about_back_btn,
             unlatch_btns,
         }
     }
 
-    pub fn hit_test(&self, x: i32, y: i32) -> HitTarget {
+    pub fn hit_test(&self, x: i32, y: i32, about_open: bool) -> HitTarget {
         if pt_in(self.close_btn, x, y) {
             return HitTarget::CloseBtn;
         }
         if pt_in(self.theme_btn, x, y) {
             return HitTarget::ThemeBtn;
         }
+        if pt_in(self.info_btn, x, y) {
+            return HitTarget::InfoBtn;
+        }
         for (m, r) in self.mode_btns {
             if pt_in(r, x, y) {
                 return HitTarget::Mode(m);
+            }
+        }
+        if about_open {
+            if pt_in(self.website_btn, x, y) {
+                return HitTarget::WebsiteLink;
+            }
+            if pt_in(self.about_back_btn, x, y) {
+                return HitTarget::AboutBackBtn;
             }
         }
         for (ms, r) in self.unlatch_btns {
@@ -356,6 +398,161 @@ fn host_status(strs: &Strings, connected: bool, live: bool, snap: &TelemetrySnap
     }
 }
 
+/// Vector-drawn crisp `i` info icon matching the Sun/Moon header icon style.
+unsafe fn draw_info_icon(hdc: HDC, r: RECT, color: u32, scale: f32) {
+    let cx = (r.left + r.right) / 2;
+    let cy = (r.top + r.bottom) / 2;
+    let s = |v: i32| ((v as f32) * scale).round().max(1.0) as i32;
+
+    fill_circle(hdc, cx, cy - s(4), s(1), color);
+    let pen = CreatePen(PS_SOLID, s(2), color);
+    let old_p = SelectObject(hdc, pen);
+    MoveToEx(hdc, cx, cy - s(1), ptr::null_mut());
+    LineTo(hdc, cx, cy + s(5));
+    SelectObject(hdc, old_p);
+    DeleteObject(pen);
+}
+
+unsafe fn text_width(hdc: HDC, text: &str, font: HFONT) -> i32 {
+    let old_f = SelectObject(hdc, font);
+    let w: Vec<u16> = text.encode_utf16().collect();
+    let mut sz: windows_sys::Win32::Foundation::SIZE = core::mem::zeroed();
+    GetTextExtentPoint32W(hdc, w.as_ptr(), w.len() as i32, &mut sz);
+    SelectObject(hdc, old_f);
+    sz.cx
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn paint_about_card(
+    hdc: HDC,
+    layout: &PopupLayout,
+    scale: f32,
+    palette: &UiPalette,
+    strs: &Strings,
+    fonts: &UiFonts,
+    hover: HitTarget,
+) {
+    let s = |v: i32| ((v as f32) * scale).round() as i32;
+    let c = layout.card_rect;
+    let pad = s(14);
+    let x = c.left + pad;
+
+    // Brand header row
+    let badge = RECT {
+        left: x,
+        top: c.top + s(16),
+        right: x + s(34),
+        bottom: c.top + s(50),
+    };
+    fill_round_rect(hdc, badge, s(9), palette.primary, None);
+    draw_text_centered(hdc, badge, "JA", rgb(255, 255, 255), fonts.body);
+
+    let tx = badge.right + s(12);
+    draw_text_line(
+        hdc,
+        tx,
+        c.top + s(15),
+        "JA X-Fi Smart 5.1 / 7.1",
+        palette.text_primary,
+        fonts.title,
+    );
+    let meta = format!("{APP_VERSION}  •  SHM v2  •  Windows 10/11 x64");
+    draw_text_line(
+        hdc,
+        tx,
+        c.top + s(36),
+        &meta,
+        palette.text_muted,
+        fonts.mono,
+    );
+
+    // Subtle divider
+    let div_y = c.top + s(64);
+    let pen = CreatePen(PS_SOLID, 1, palette.border_default);
+    let old_p = SelectObject(hdc, pen);
+    MoveToEx(hdc, x, div_y, ptr::null_mut());
+    LineTo(hdc, c.right - pad, div_y);
+    SelectObject(hdc, old_p);
+    DeleteObject(pen);
+
+    // Description & author
+    draw_text_line(
+        hdc,
+        x,
+        c.top + s(78),
+        strs.about_summary_1,
+        palette.text_secondary,
+        fonts.small,
+    );
+    draw_text_line(
+        hdc,
+        x,
+        c.top + s(96),
+        strs.about_summary_2,
+        palette.text_secondary,
+        fonts.small,
+    );
+    draw_text_line(
+        hdc,
+        x,
+        c.top + s(126),
+        strs.about_author_label,
+        palette.text_muted,
+        fonts.small,
+    );
+
+    // Clickable website card (https://jatechvn.com)
+    let wb = layout.website_btn;
+    let wb_hovered = hover == HitTarget::WebsiteLink;
+    let wb_fill = if wb_hovered {
+        palette.pill_bg(palette.card_hover_bg, palette.primary)
+    } else {
+        palette.pill_bg(palette.card_bg, palette.primary)
+    };
+    let wb_border = palette.pill_border(palette.card_bg, palette.primary);
+    fill_round_rect(hdc, wb, s(8), wb_fill, Some(wb_border));
+    let link_color = if palette.is_dark {
+        palette.cyan
+    } else {
+        palette.primary
+    };
+    draw_text_line(
+        hdc,
+        wb.left + s(12),
+        wb.top + s(11),
+        WEBSITE_URL,
+        link_color,
+        fonts.mono_bold,
+    );
+    let hint = format!("{} ↗", strs.about_website_hint);
+    let hint_w = text_width(hdc, &hint, fonts.small);
+    draw_text_line(
+        hdc,
+        wb.right - s(12) - hint_w,
+        wb.top + s(12),
+        &hint,
+        palette.text_secondary,
+        fonts.small,
+    );
+
+    // Back button
+    let bb = layout.about_back_btn;
+    let bb_hovered = hover == HitTarget::AboutBackBtn;
+    let bb_fill = if bb_hovered {
+        palette.card_hover_bg
+    } else {
+        palette.sub_card_bg
+    };
+    fill_round_rect(hdc, bb, s(7), bb_fill, Some(palette.border_default));
+    draw_text_centered(
+        hdc,
+        bb,
+        strs.about_back_btn,
+        palette.text_primary,
+        fonts.label,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn paint_popup(
     hwnd: HWND,
@@ -372,6 +569,7 @@ pub unsafe fn paint_popup(
     display_in_rms: &[f32; NUM_CHANNELS],
     display_out_rms: &[f32; NUM_CHANNELS],
     hover: HitTarget,
+    about_open: bool,
 ) {
     fonts.ensure(scale, lang);
     let strs = strings(lang);
@@ -446,13 +644,23 @@ pub unsafe fn paint_popup(
     draw_text_centered(mem_dc, brand_rect, "JA", rgb(255, 255, 255), fonts.label);
 
     let title_x = brand_rect.right + s(8);
+    let title_text = "X-Fi Smart 5.1/7.1";
     draw_text_line(
         mem_dc,
         title_x,
         s(10),
-        "X-Fi Smart 5.1/7.1",
+        title_text,
         palette.text_primary,
         fonts.title,
+    );
+    let title_w = text_width(mem_dc, title_text, fonts.title);
+    draw_text_line(
+        mem_dc,
+        title_x + title_w + s(6),
+        s(13),
+        APP_VERSION,
+        palette.text_muted,
+        fonts.mono,
     );
 
     let host_txt = host_status(strs, connected, live, snap);
@@ -472,11 +680,11 @@ pub unsafe fn paint_popup(
     // Status pill with colored indicator dot
     let accent = palette.state_accent(live, snap.active_state, snap.mode);
     let badge_label = strs.state_badge(live, snap.active_state, snap.mode);
-    let badge_w = s(108);
+    let badge_w = s(98);
     let badge_rect = RECT {
-        left: layout.theme_btn.left - badge_w - s(6),
+        left: layout.info_btn.left - badge_w - s(6),
         top: s(14),
-        right: layout.theme_btn.left - s(6),
+        right: layout.info_btn.left - s(6),
         bottom: s(36),
     };
     let pill_bg = palette.pill_bg(palette.header_bg, accent);
@@ -496,6 +704,31 @@ pub unsafe fn paint_popup(
         bottom: badge_rect.bottom,
     };
     draw_text_centered(mem_dc, text_rect, badge_label, accent, fonts.small);
+
+    // Info / About button (`i`)
+    let info_bg = if about_open {
+        palette.pill_bg(palette.header_bg, palette.primary)
+    } else if hover == HitTarget::InfoBtn {
+        palette.card_hover_bg
+    } else {
+        palette.sub_card_bg
+    };
+    let info_border = if about_open {
+        palette.pill_border(palette.header_bg, palette.primary)
+    } else {
+        palette.border_default
+    };
+    let info_fg = if about_open {
+        if palette.is_dark {
+            palette.cyan
+        } else {
+            palette.primary
+        }
+    } else {
+        palette.text_secondary
+    };
+    fill_round_rect(mem_dc, layout.info_btn, s(6), info_bg, Some(info_border));
+    draw_info_icon(mem_dc, layout.info_btn, info_fg, scale);
 
     // Theme toggle button (Sun / Moon vector icon)
     let theme_bg = if hover == HitTarget::ThemeBtn {
@@ -567,7 +800,7 @@ pub unsafe fn paint_popup(
         draw_text_centered(mem_dc, r, strs.mode_short(m), fg, fonts.label);
     }
 
-    // 4. 8-channel Bento meter card
+    // 4. 8-channel Bento meter card OR inline About card
     fill_round_rect(
         mem_dc,
         layout.card_rect,
@@ -575,23 +808,27 @@ pub unsafe fn paint_popup(
         palette.card_bg,
         Some(palette.border_default),
     );
-    draw_channel_meters(
-        mem_dc,
-        layout.card_rect.left + s(9),
-        layout.card_rect.top + s(8),
-        (layout.card_rect.right - layout.card_rect.left) - s(18),
-        scale,
-        palette,
-        strs,
-        display_in_peak,
-        display_out_peak,
-        display_in_rms,
-        display_out_rms,
-        snap.redirect_mix,
-        fonts.small,
-        fonts.mono,
-        fonts.mono_bold,
-    );
+    if about_open {
+        paint_about_card(mem_dc, &layout, scale, palette, strs, fonts, hover);
+    } else {
+        draw_channel_meters(
+            mem_dc,
+            layout.card_rect.left + s(9),
+            layout.card_rect.top + s(8),
+            (layout.card_rect.right - layout.card_rect.left) - s(18),
+            scale,
+            palette,
+            strs,
+            display_in_peak,
+            display_out_peak,
+            display_in_rms,
+            display_out_rms,
+            snap.redirect_mix,
+            fonts.small,
+            fonts.mono,
+            fonts.mono_bold,
+        );
+    }
 
     // 5. Footer Bento strip
     let footer_top = h - s(78);
@@ -722,5 +959,29 @@ mod tests {
             "48.0 kHz • Standby"
         );
         assert_eq!(host_status(strs, false, false, &snap(0)), strs.host_waiting);
+    }
+
+    #[test]
+    fn header_buttons_do_not_overlap_and_about_hits_are_gated() {
+        let layout = PopupLayout::compute(BASE_W, BASE_H, 1.0);
+        assert!(layout.info_btn.left > 0);
+        assert!(layout.info_btn.right <= layout.theme_btn.left);
+        assert!(layout.theme_btn.right <= layout.close_btn.left);
+        assert!(layout.close_btn.right <= BASE_W);
+
+        let info_cx = (layout.info_btn.left + layout.info_btn.right) / 2;
+        let info_cy = (layout.info_btn.top + layout.info_btn.bottom) / 2;
+        assert_eq!(layout.hit_test(info_cx, info_cy, false), HitTarget::InfoBtn);
+        assert_eq!(layout.hit_test(info_cx, info_cy, true), HitTarget::InfoBtn);
+
+        let wb_cx = (layout.website_btn.left + layout.website_btn.right) / 2;
+        let wb_cy = (layout.website_btn.top + layout.website_btn.bottom) / 2;
+        assert_eq!(layout.hit_test(wb_cx, wb_cy, false), HitTarget::None);
+        assert_eq!(layout.hit_test(wb_cx, wb_cy, true), HitTarget::WebsiteLink);
+
+        let bb_cx = (layout.about_back_btn.left + layout.about_back_btn.right) / 2;
+        let bb_cy = (layout.about_back_btn.top + layout.about_back_btn.bottom) / 2;
+        assert_eq!(layout.hit_test(bb_cx, bb_cy, false), HitTarget::None);
+        assert_eq!(layout.hit_test(bb_cx, bb_cy, true), HitTarget::AboutBackBtn);
     }
 }

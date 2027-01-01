@@ -50,12 +50,14 @@ pub const IDM_LANG_ZH: usize = 1504;
 pub const IDM_SHOW_POPUP: usize = 1301;
 pub const IDM_AUTOSTART: usize = 1302;
 pub const IDM_EXIT: usize = 1303;
+pub const IDM_ABOUT: usize = 1304;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IconKind {
     Idle,
     Stereo20,
     Auto51,
+    Auto51Native,
     Auto71,
     Force71,
     Force51,
@@ -74,6 +76,7 @@ impl IconKind {
             ActiveState::Idle => Self::Idle,
             ActiveState::Stereo20 => Self::Stereo20,
             ActiveState::Auto51Redirect => Self::Auto51,
+            ActiveState::Auto51Native => Self::Auto51Native,
             ActiveState::Auto71Latched => Self::Auto71,
             ActiveState::Force71 => Self::Force71,
             ActiveState::Force51ToSide => Self::Force51,
@@ -86,6 +89,7 @@ impl IconKind {
             Self::Idle => ((100, 116, 139), (248, 250, 252), &GLYPH_A),
             Self::Stereo20 => ((0, 102, 255), (255, 255, 255), &GLYPH_2),
             Self::Auto51 => ((16, 185, 129), (255, 255, 255), &GLYPH_5),
+            Self::Auto51Native => ((6, 182, 212), (255, 255, 255), &GLYPH_5),
             Self::Auto71 => ((6, 182, 212), (255, 255, 255), &GLYPH_7),
             Self::Force71 => ((124, 58, 237), (255, 255, 255), &GLYPH_7),
             Self::Force51 => ((245, 158, 11), (15, 23, 42), &GLYPH_5),
@@ -477,6 +481,13 @@ pub fn show_context_menu(
         let show_txt = to_wide_null(strs.menu_show_popup);
         AppendMenuW(menu, MF_STRING, IDM_SHOW_POPUP, show_txt.as_ptr());
 
+        let about_txt = to_wide_null(&format!(
+            "{} ({})",
+            strs.menu_about,
+            crate::popup::APP_VERSION
+        ));
+        AppendMenuW(menu, MF_STRING, IDM_ABOUT, about_txt.as_ptr());
+
         let auto_flags = MF_STRING
             | if autostart::is_enabled() {
                 MF_CHECKED
@@ -504,5 +515,24 @@ pub fn show_context_menu(
         );
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_passed_through_51_source_shows_a_cyan_5() {
+        let style = |state| IconKind::from_state(true, state, ControlMode::Auto).colors();
+        let (native_51, native_71, redirect) = (
+            style(ActiveState::Auto51Native),
+            style(ActiveState::Auto71Latched),
+            style(ActiveState::Auto51Redirect),
+        );
+        assert_eq!((native_51.0, native_51.2), (native_71.0, &GLYPH_5));
+        assert_eq!(native_71.2, &GLYPH_7);
+        assert_eq!(redirect.2, &GLYPH_5);
+        assert_ne!(native_51.0, redirect.0);
     }
 }

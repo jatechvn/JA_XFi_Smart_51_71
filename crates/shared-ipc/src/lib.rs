@@ -100,6 +100,9 @@ pub enum ActiveState {
     Force71 = 4,
     Force51ToSide = 5,
     Bypass = 6,
+    /// Passthrough like `Auto71Latched`, but only the sides carry surround: a 5.1 source
+    /// that needs no redirect.
+    Auto51Native = 7,
 }
 
 impl ActiveState {
@@ -112,6 +115,7 @@ impl ActiveState {
             4 => Self::Force71,
             5 => Self::Force51ToSide,
             6 => Self::Bypass,
+            7 => Self::Auto51Native,
             _ => Self::Idle,
         }
     }
@@ -197,6 +201,7 @@ pub struct ShmTelemetryState {
     pub heartbeat: AtomicU64,
     pub total_frames: AtomicU64,
     pub active_state: AtomicU32,
+    /// 1 while `Auto` passes all channels through, for 7.1 and for 5.1 on the sides.
     pub latched_71: AtomicU32,
     pub redirect_mix_bits: AtomicU32,
     pub sample_rate_hz: AtomicU32,
@@ -567,6 +572,22 @@ mod tests {
         assert_eq!(size_of::<ShmMeters>(), 128);
         assert_eq!(size_of::<SharedState>(), 320);
         assert_eq!(align_of::<SharedState>(), 64);
+    }
+
+    #[test]
+    fn every_active_state_survives_shared_memory() {
+        for state in [
+            ActiveState::Idle,
+            ActiveState::Stereo20,
+            ActiveState::Auto51Redirect,
+            ActiveState::Auto71Latched,
+            ActiveState::Force71,
+            ActiveState::Force51ToSide,
+            ActiveState::Bypass,
+            ActiveState::Auto51Native,
+        ] {
+            assert_eq!(ActiveState::from_u32(state as u32), state);
+        }
     }
 
     #[test]

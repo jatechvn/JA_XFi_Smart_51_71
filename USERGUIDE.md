@@ -1,4 +1,4 @@
-# Hướng dẫn sử dụng JA_XFi_Smart_51_71 v1.2.2
+# Hướng dẫn sử dụng JA_XFi_Smart_51_71 v1.2.3
 
 ## 1. Yêu cầu hệ thống
 - Windows 10/11 64-bit
@@ -6,7 +6,7 @@
 - Cấu hình loa Windows đặt ở **7.1 Surround (48 kHz)**: mở `mmsys.cpl` → **Speakers** → **Configure** → chọn **7.1 Surround**
 
 ## 2. Cài đặt gói All-in-One
-1. Giải nén toàn bộ file `JA_XFi_Smart_51_71_AllInOne_v1.2.2.zip`.
+1. Giải nén toàn bộ file `JA_XFi_Smart_51_71_AllInOne_v1.2.3.zip`.
 2. Double-click vào **`Install_AllInOne.cmd`** từ phiên Windows của bạn. Chấp nhận UAC cho bước cài hệ thống. Bước cấu hình HKCU và mở Tray tiếp tục trong phiên gốc.
    Khi nâng cấp, cài DLL và Tray từ cùng gói. Cặp này dùng mapping IPC v2 riêng.
 3. Trình cài đặt sẽ tự động:
@@ -22,11 +22,16 @@
 ## 3. Sử dụng hàng ngày
 - **Click trái** vào biểu tượng trên khay hệ thống để mở cửa sổ theo dõi **8 kênh IN/OUT** theo thời gian thực.
 - **Click phải** vào biểu tượng để chuyển nhanh chế độ hoạt động (`Auto`, `Force 5.1 -> Side`, `Force 7.1 Native`, `Bypass`) hoặc bật/tắt khởi động cùng Windows.
+- Ở chế độ `Auto`, biểu tượng và Popup cho biết nguồn đang phát:
+  - **5 xanh cyan, `Auto 5.1 Native`:** phim 5.1 chuẩn, surround đã ở loa Side nên giữ nguyên (ví dụ Stremio).
+  - **7 xanh cyan, `Auto 7.1 Native`:** phim 7.1, giữ nguyên cả 8 kênh.
+  - **5 xanh ngọc, `Auto 5.1→Side`:** đang chuyển tiếng Rear sang loa Side. Đầu phim, khi loa Side chưa có tiếng, mọi phim nhiều kênh đều hiện như vậy.
+- Ở chế độ `Auto`, khi bạn đổi phim từ track 7.1 sang 5.1, tiếng Rear tự chuyển sang loa Side sau khoảng 8 giây có tiếng ở Rear. Popup hiện đếm ngược trong 4 giây cuối. Muốn chuyển ngay, chọn `5.1 → Side` rồi chọn lại `Auto`.
 - Cấu hình mặc định (`mode=auto`, `unlatch_silence_ms=2500`, `threshold_db_x10=-720`) được lưu tại `C:\ProgramData\JA_XFi_Smart_51_71\config.ini`.
 
 ## 4. Kiểm tra bằng file mẫu
 Trong gói có sẵn thư mục `test_samples\` (nếu được đóng gói kèm):
-- `01_Test_51_Side_0x60F.wav`: Kiểm chứng phát 5.1 kênh Side.
+- `01_Test_51_Side_0x60F.wav`: Kiểm chứng phát 5.1 kênh Side (`Auto 5.1 Native`).
 - `02_Test_51_Back_0x3F.wav`: Kiểm chứng tự động chuyển hướng 5.1 Back (`RL/RR` → `SL/SR`).
 
 ## 5. Gỡ cài đặt

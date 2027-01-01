@@ -141,7 +141,8 @@ impl UiPalette {
             ActiveState::Idle => self.idle_neutral,
             ActiveState::Stereo20 => self.primary,
             ActiveState::Auto51Redirect => self.emerald_badge_text,
-            ActiveState::Auto71Latched => self.cyan,
+            // One color for everything Auto passes through; green means redirected.
+            ActiveState::Auto51Native | ActiveState::Auto71Latched => self.cyan,
             ActiveState::Force71 => self.purple,
             ActiveState::Force51ToSide => self.amber,
             ActiveState::Bypass => self.rose,
@@ -252,6 +253,16 @@ mod tests {
                     "{name} peak_tick on {bar_name} contrast {tick_c:.2} < 3.0"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn passed_through_sources_share_a_color_that_redirected_ones_do_not() {
+        for p in [UiPalette::dark(), UiPalette::light()] {
+            let accent = |state| p.state_accent(true, state, ControlMode::Auto);
+            let native_51 = accent(ActiveState::Auto51Native);
+            assert_eq!(native_51, accent(ActiveState::Auto71Latched));
+            assert_ne!(native_51, accent(ActiveState::Auto51Redirect));
         }
     }
 

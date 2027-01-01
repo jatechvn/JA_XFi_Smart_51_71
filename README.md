@@ -6,7 +6,7 @@
 
 **Smart Zero-Latency 5.1 Legacy (`RL/RR` → `SL/SR`) ↔ 7.1 Native Audio Router for Creative SB X-Fi**
 
-![Version](https://img.shields.io/badge/version-1.2.2-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.2.3-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Language](https://img.shields.io/badge/language-Rust-EA580C?style=flat-square)
 ![Latency](https://img.shields.io/badge/latency-0%20ms-10B981?style=flat-square)
@@ -32,8 +32,8 @@ When Windows is configured for **7.1 Surround (48 kHz)** on a Creative SB X-Fi, 
 
 **JA_XFi_Smart_51_71** monitors `SL/SR` inside `audiodg.exe` with **0 ms added latency**:
 - **5.1 Legacy detected (`RL/RR` active, `SL/SR` silent):** smoothly redirects `RL/RR → SL/SR` with headroom soft-limiting so overlapping signals never clip.
-- **7.1 Native or Modern 5.1 detected (sustained audio on `SL/SR`):** latches to native 8-channel passthrough, ignoring DC offsets, sub-threshold noise, short glitches (< 10 ms), and `NaN/Inf` samples.
-- **Unlatch timeout:** returns automatically to redirect mode after configurable silence (default `2.5 s`) or stereo-only playback (`5 s`).
+- **7.1 Native or Modern 5.1 detected (sustained audio on `SL/SR`):** named `Auto 7.1 Native` when `RL/RR` is heard too, otherwise `Auto 5.1 Native`. Both latch to native 8-channel passthrough, ignoring DC offsets, sub-threshold noise, short glitches (< 10 ms), and `NaN/Inf` samples.
+- **Unlatch timeout:** returns automatically to redirect mode after configurable silence (default `2.5 s`), stereo-only playback (`5 s`), or `8 s` of audio on `RL/RR` with silent `SL/SR` (for example after switching a film from its 7.1 to its 5.1 track).
 - **2.0 Stereo & Bypass:** bit-transparent passthrough (preserving exact bits, including `-0.0`).
 
 ---
@@ -111,7 +111,7 @@ When Windows is configured for **7.1 Surround (48 kHz)** on a Creative SB X-Fi, 
 
 ### All-in-One Package (Recommended)
 
-1. Extract the entire archive **`JA_XFi_Smart_51_71_AllInOne_v1.2.2.zip`** to a local folder.
+1. Extract the entire archive **`JA_XFi_Smart_51_71_AllInOne_v1.2.3.zip`** to a local folder.
 2. Double-click **`Install_AllInOne.cmd`** from your **normal Windows desktop session**.
    > **Important:** Do **not** right-click and choose *"Run as administrator"*. The launcher keeps HKCU autostart and Tray execution in your own user session, and requests UAC automatically only for the system-level step.
 3. Accept the UAC prompt when asked. The installer performs:
@@ -124,7 +124,7 @@ When Windows is configured for **7.1 Surround (48 kHz)** on a Creative SB X-Fi, 
    - Restarts `Audiosrv` and launches the Tray App at standard Medium IL.
 4. If any step fails, the launcher window displays the exact cause, warnings, and log file path in `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
 
-> **Upgrading from v1.2.1 or earlier:** Always install **both** the DLL and Tray App from the same `v1.2.2` package. Version `1.2.2` uses **SHM v2**, which is not compatible with `v1.2.1`.
+> **Upgrading from v1.2.1 or earlier:** Always install **both** the DLL and Tray App from the same `v1.2.3` package. Versions `1.2.2` and later use **SHM v2**, which is not compatible with `v1.2.1`.
 
 ### Verifying Installation with Test Samples
 
@@ -132,7 +132,7 @@ If included in the package under `test_samples\`, play both WAV files while watc
 
 | Sample File | Expected Behavior |
 | :--- | :--- |
-| `01_Test_51_Side_0x60F.wav` | Signal enters **SL/SR** → router latches **Auto 7.1 Latch** (or passes straight to Side speakers) |
+| `01_Test_51_Side_0x60F.wav` | Signal enters **SL/SR** → passed through unchanged to the Side speakers (**Auto 5.1 Native**) |
 | `02_Test_51_Back_0x3F.wav` | Signal enters **RL/RR** → router redirects to **SL/SR** (**Auto 5.1→Side**, Redirect Mix `100%`) |
 
 ---
@@ -144,7 +144,7 @@ If included in the package under `test_samples\`, play both WAV files while watc
 - **Left-click tray icon:** Open/hide the 8-channel real-time monitor popup.
   - **Mode Dock:** Switch between `Auto`, `7.1 Native`, `5.1 → Side`, and `Bypass`.
   - **Header Icons:** Info (`i` → About panel), Theme toggle (Sun/Moon), Close (`×`).
-  - **Unlatch 7.1 Timeout Buttons:** Quick-select `1.5s`, `2.5s`, or `5.0s`.
+  - **Unlatch Timeout Buttons:** Quick-select `1.5s`, `2.5s`, or `5.0s`.
 - **Right-click tray icon:** Access the full context menu:
   - Routing mode (`Auto (Smart)`, `Force 7.1 Native`, `Force 5.1 → Side`, `Bypass (Temporary)`)
   - **Unlatch silence timeout:** `1.5s`, `2.5s (Default)`, `5.0s`
@@ -160,7 +160,8 @@ If included in the package under `test_samples\`, play both WAV files while watc
 | **`A`** | Slate (`#64748B`) | Idle / Standby | Waiting for `audiodg.exe` or audio stream inactive |
 | **`2`** | Blue (`#0066FF`) | 2.0 Stereo | Stereo content passing through bit-transparently |
 | **`5`** | Emerald (`#10B981`) | Auto 5.1→Side | Legacy 5.1 detected; `RL/RR` redirected to `SL/SR` |
-| **`7`** | Cyan (`#06B6D4`) | Auto 7.1 Latch | Sustained `SL/SR` activity; native 8ch passthrough |
+| **`5`** | Cyan (`#06B6D4`) | Auto 5.1 Native | Standard 5.1 already on `SL/SR`; passed through unchanged |
+| **`7`** | Cyan (`#06B6D4`) | Auto 7.1 Native | `SL/SR` and `RL/RR` both active; native 8ch passthrough |
 | **`7`** | Violet (`#7C3AED`) | Force 7.1 | Manual override: always native 7.1 passthrough |
 | **`5`** | Amber (`#F59E0B`) | Force 5.1→Side | Manual override: always redirect `RL/RR` to `SL/SR` |
 | **`B`** | Rose (`#E11D48`) | Bypass | Temporary bit-transparent bypass |
@@ -207,7 +208,7 @@ To also uninstall Equalizer APO or remove `config.ini`, run from a **non-elevate
 
 - **Tray shows *"Setting not changed"*:** The current account cannot write `C:\ProgramData\JA_XFi_Smart_51_71\config.ini` or another editor holds a lock on it. Close other editors and verify file permissions.
 - **Equalizer APO hook not removed on uninstall:** If the hook was created externally (e.g., via `DeviceSelector.exe`) or by an older installer, the uninstaller preserves it safely with a warning. Open `C:\Program Files\EqualizerAPO\DeviceSelector.exe`, uncheck **Creative SB X-Fi Speakers**, and reboot.
-- **Previous filters overwritten by v1.2.1 or earlier:** The v1.2.2 installer detects filters saved in `config.txt.orig` and restores them automatically on uninstall (if `config.txt` has not been manually edited since).
+- **Previous filters overwritten by v1.2.1 or earlier:** Installers from v1.2.2 on detect filters saved in `config.txt.orig` and restore them automatically on uninstall (if `config.txt` has not been manually edited since).
 - **Installation / uninstall logs:** Check `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
 - **Upgrading driver:** Always note the known limitation documented in [CHANGELOG.md](CHANGELOG.md) when re-hooking via `DeviceSelector.exe` after a driver update.
 

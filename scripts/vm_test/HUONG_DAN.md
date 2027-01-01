@@ -10,7 +10,7 @@ Máy ảo không có card X-Fi, nên bộ thử đổi tên đầu ra âm thanh 
 
 1. Dùng Windows 10 hoặc 11 bản 64-bit, có card âm thanh **Intel HD Audio**.
 2. Mở `mmsys.cpl`, để đúng **một** đầu ra âm thanh hoạt động. Tắt các đầu ra khác.
-3. Chép cả thư mục `v1.2.2` (có file ZIP, `SHA256SUMS.txt` và thư mục `vm_test`) vào ổ đĩa trong máy ảo. Đừng chạy từ thư mục chia sẻ, vì phần chạy bằng quyền quản trị có thể không thấy thư mục đó.
+3. Chép cả thư mục `v1.2.3` (có file ZIP, `SHA256SUMS.txt` và thư mục `vm_test`) vào ổ đĩa trong máy ảo. Đừng chạy từ thư mục chia sẻ, vì phần chạy bằng quyền quản trị có thể không thấy thư mục đó.
 4. **Tạo snapshot của máy ảo.** Sau mỗi lần có `FAIL`, quay về snapshot này rồi mới chạy lại. **Trước khi quay về, chép thư mục `C:\JA_XFi_VmTest` ra khỏi máy ảo**, vì snapshot sẽ xóa cả báo cáo.
 
 ## Chạy
