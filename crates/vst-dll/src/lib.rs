@@ -54,11 +54,16 @@ const REAR_CONFIRM_SECS: f64 = 0.010;
 // Names it 5.1 again after this much side audio without the rear. Long, because real 7.1
 // films have such passages (26 s in one of them) and a late name does no harm.
 const REAR_ABSENT_SECS: f64 = 60.0;
+// Far less is enough while the rear is exactly 0, as it always is when a 5.1 source has no
+// such channel. In a 7.1 film a pausing rear nearly always keeps some noise, which a player
+// that rounds to 16 bit turned into 0 for up to 3.2 s. Digital silence does occur (34 s in
+// the opening of one film); the name then returns with the first rear sound.
+const REAR_EMPTY_SECS: f64 = 5.0;
 const HEADROOM_KNEE: f32 = 0.95;
 const HEADROOM_RANGE: f32 = 1.0 - HEADROOM_KNEE; // 0.05
 const PEAK_RELEASE_SECS: f32 = 0.080;
 const DEFAULT_SAMPLE_RATE: f32 = DEFAULT_SAMPLE_RATE_HZ as f32;
-const PLUGIN_VERSION: i32 = 1230;
+const PLUGIN_VERSION: i32 = 1240;
 
 // Channel indices (Windows WAVEFORMATEXTENSIBLE / Equalizer APO order)
 const CH_L: usize = 0;
@@ -238,13 +243,19 @@ struct SideTiming {
 struct RearPresence {
     heard_secs: f64,
     absent_secs: f64,
+    empty_secs: f64,
     is_confirmed: bool,
 }
 
 impl RearPresence {
     #[inline]
-    fn step(&mut self, side_active: bool, rear_active: bool, dt_secs: f64) {
-        match (side_active, rear_active) {
+    fn step(&mut self, side_active: bool, rear_peak: f32, threshold: f32, dt_secs: f64) {
+        if rear_peak > 0.0 {
+            self.empty_secs = 0.0;
+        } else if side_active {
+            self.empty_secs += dt_secs;
+        }
+        match (side_active, rear_peak > threshold) {
             (true, true) => {
                 self.absent_secs = 0.0;
                 self.heard_secs += dt_secs;
@@ -252,7 +263,7 @@ impl RearPresence {
             }
             (true, false) => {
                 self.absent_secs += dt_secs;
-                if self.absent_secs >= REAR_ABSENT_SECS {
+                if self.absent_secs >= REAR_ABSENT_SECS || self.empty_secs >= REAR_EMPTY_SECS {
                     *self = Self::default();
                 }
             }
@@ -434,8 +445,9 @@ impl SmartRouterState {
                 }
                 let rear_active = rl.abs() > threshold || rr.abs() > threshold;
                 if self.latched_71 {
+                    let rear_peak = rl.abs().max(rr.abs());
                     self.rear_presence
-                        .step(side_active, rear_active, self.dt_secs);
+                        .step(side_active, rear_peak, threshold, self.dt_secs);
                 }
 
                 if side_active {
@@ -1373,6 +1385,8 @@ mod tests {
 
     const FILM_51: [f32; 6] = [0.1, 0.1, 0.2, 0.1, 0.0, 0.0];
     const FILM_71: [f32; 6] = [0.1, 0.1, 0.2, 0.1, 0.3, -0.2];
+    // The rear of a real 7.1 film in a pause: below the threshold, but not digital silence.
+    const FILM_71_REAR_PAUSE: [f32; 6] = [0.1, 0.1, 0.2, 0.1, 1e-5, -1e-5];
 
     #[test]
     fn only_rear_and_side_together_are_named_71() {
@@ -1397,16 +1411,41 @@ mod tests {
         run_side_secs(&mut s, 0.1, FILM_71);
         for _ in 0..3 {
             // The detector hears the sides for another 0.1 s after they stop.
-            run_side_secs(&mut s, 59.5, FILM_51);
+            run_side_secs(&mut s, 59.5, FILM_71_REAR_PAUSE);
             run_secs(&mut s, 60.0, DIALOGUE);
             assert!(s.rear_presence.is_confirmed);
             // The rear alone is enough to start the pause over.
             run_secs(&mut s, 0.1, REAR_ONLY);
         }
-        run_side_secs(&mut s, 60.5, FILM_51);
+        run_side_secs(&mut s, 60.5, FILM_71_REAR_PAUSE);
         assert!(s.latched_71 && !s.rear_presence.is_confirmed);
         run_side_secs(&mut s, 0.1, FILM_71);
         assert!(s.rear_presence.is_confirmed);
+    }
+
+    #[test]
+    fn a_51_side_film_after_a_71_one_loses_the_71_name_within_seconds() {
+        let mut s = latched_state(48_000.0);
+        run_side_secs(&mut s, 0.1, FILM_71);
+        // The detector hears the sides for another 0.1 s after they stop.
+        run_side_secs(&mut s, 4.8, FILM_51);
+        run_secs(&mut s, 10.0, DIALOGUE);
+        run_side_secs(&mut s, 0.05, FILM_51);
+        assert!(s.rear_presence.is_confirmed, "dialogue is not counted");
+        run_side_secs(&mut s, 0.25, FILM_51);
+        assert!(s.latched_71 && !s.rear_presence.is_confirmed);
+
+        // One sample of noise on either rear channel shows that the channel exists.
+        for (rl, rr) in [(1e-5, 0.0), (0.0, 1e-5)] {
+            run_side_secs(&mut s, 0.1, FILM_71);
+            for _ in 0..3 {
+                run_side_secs(&mut s, 4.9, FILM_51);
+                s.step_sample(0.1, 0.1, 0.2, 0.1, rl, rr, 0.3, 0.3);
+                assert!(s.rear_presence.is_confirmed);
+            }
+            run_side_secs(&mut s, 5.1, FILM_51);
+            assert!(!s.rear_presence.is_confirmed);
+        }
     }
 
     #[test]

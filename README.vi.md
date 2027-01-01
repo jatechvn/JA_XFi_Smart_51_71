@@ -6,7 +6,7 @@
 
 **Bộ định tuyến âm thanh thông minh độ trễ 0 ms: 5.1 Legacy (`RL/RR` → `SL/SR`) ↔ 7.1 Native cho Creative SB X-Fi**
 
-![Version](https://img.shields.io/badge/version-1.2.3-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.2.4-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Language](https://img.shields.io/badge/language-Rust-EA580C?style=flat-square)
 ![Latency](https://img.shields.io/badge/latency-0%20ms-10B981?style=flat-square)
@@ -136,7 +136,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
 
 ### Gói All-in-One (Khuyến nghị)
 
-1. Giải nén toàn bộ file **`JA_XFi_Smart_51_71_AllInOne_v1.2.3.zip`** vào một thư mục trên máy.
+1. Giải nén toàn bộ file **`JA_XFi_Smart_51_71_AllInOne_v1.2.4.zip`** vào một thư mục trên máy.
 2. Double-click vào **`Install_AllInOne.cmd`** từ **phiên Windows bình thường**.
    > **Lưu ý quan trọng:** **Không** chọn *"Run as administrator"*. Launcher sẽ tự giữ bước cấu hình HKCU autostart và mở Tray trong phiên người dùng của bạn, chỉ gọi UAC riêng cho bước cài đặt hệ thống.
 3. Chọn **Yes** khi Windows hỏi quyền UAC. Trình cài đặt sẽ tự động:
@@ -149,7 +149,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
    - Khởi động lại dịch vụ `Audiosrv` và mở Tray App ở quyền thường (Medium IL).
 4. Nếu có lỗi ở bước hệ thống, cửa sổ gốc sẽ hiển thị rõ nguyên nhân, cảnh báo và đường dẫn log trong `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
 
-> **Khi nâng cấp từ v1.2.1 trở về trước:** Bắt buộc cài **cả** DLL và Tray App từ cùng gói `v1.2.3`. Từ phiên bản `1.2.2` trở đi sử dụng **SHM v2**, không tương thích với `v1.2.1`.
+> **Khi nâng cấp từ v1.2.1 trở về trước:** Bắt buộc cài **cả** DLL và Tray App từ cùng gói `v1.2.4`. Từ phiên bản `1.2.2` trở đi sử dụng **SHM v2**, không tương thích với `v1.2.1`.
 
 ### Kiểm tra sau khi cài bằng file mẫu
 

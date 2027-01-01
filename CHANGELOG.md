@@ -1,5 +1,18 @@
 # Changelog
 
+## [v1.2.4] - 2027-01-02
+
+### 🔊 Plugin
+- **Nhãn 7.1 bị giữ lại khi chuyển sang phim 5.1 chuẩn:** sau một nguồn 7.1, phim 5.1 có surround ở `SL/SR` (ví dụ phát bằng Stremio) từng còn mang tên `Auto 7.1 Native` đến 60 giây. Giờ tên đổi về `Auto 5.1 Native` khi `SL/SR` có tiếng đủ 5 giây mà `RL/RR` bằng đúng 0. Trong các đoạn Rear im, phim 7.1 thường vẫn giữ tên, vì kênh Rear của nó gần như luôn còn nhiễu nhỏ. Âm thanh không đổi.
+
+### ⚠️ Giới hạn
+- Nếu `RL/RR` có nhiễu nhỏ thay vì bằng đúng 0, tên 7.1 vẫn giữ đến 60 giây như ở 1.2.3.
+- Game 7.1 và một số đoạn phim 7.1 (ví dụ phần mở đầu) có thể để `RL/RR` bằng đúng 0 lâu hơn 5 giây. Khi đó nhãn tạm ghi 5.1, rồi về 7.1 ngay khi Rear và Side lại cùng có tiếng.
+
+### 🔍 Cần kiểm tra trước khi phát hành
+- Chuyển từ phim 7.1 sang phim 5.1 chuẩn trong khi phát trên X-Fi, xem biểu tượng và nhãn.
+- Các mục còn lại của phần "Cần kiểm tra trước khi phát hành" ở 1.2.3.
+
 ## [v1.2.3] - 2027-01-02
 
 ### 🔊 Plugin

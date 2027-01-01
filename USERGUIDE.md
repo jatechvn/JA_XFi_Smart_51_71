@@ -1,4 +1,4 @@
-# Hướng dẫn sử dụng JA_XFi_Smart_51_71 v1.2.3
+# Hướng dẫn sử dụng JA_XFi_Smart_51_71 v1.2.4
 
 ## 1. Yêu cầu hệ thống
 - Windows 10/11 64-bit
@@ -6,7 +6,7 @@
 - Cấu hình loa Windows đặt ở **7.1 Surround (48 kHz)**: mở `mmsys.cpl` → **Speakers** → **Configure** → chọn **7.1 Surround**
 
 ## 2. Cài đặt gói All-in-One
-1. Giải nén toàn bộ file `JA_XFi_Smart_51_71_AllInOne_v1.2.3.zip`.
+1. Giải nén toàn bộ file `JA_XFi_Smart_51_71_AllInOne_v1.2.4.zip`.
 2. Double-click vào **`Install_AllInOne.cmd`** từ phiên Windows của bạn. Chấp nhận UAC cho bước cài hệ thống. Bước cấu hình HKCU và mở Tray tiếp tục trong phiên gốc.
    Khi nâng cấp, cài DLL và Tray từ cùng gói. Cặp này dùng mapping IPC v2 riêng.
 3. Trình cài đặt sẽ tự động:

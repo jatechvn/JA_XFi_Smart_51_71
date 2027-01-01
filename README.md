@@ -6,7 +6,7 @@
 
 **Smart Zero-Latency 5.1 Legacy (`RL/RR` → `SL/SR`) ↔ 7.1 Native Audio Router for Creative SB X-Fi**
 
-![Version](https://img.shields.io/badge/version-1.2.3-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.2.4-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Language](https://img.shields.io/badge/language-Rust-EA580C?style=flat-square)
 ![Latency](https://img.shields.io/badge/latency-0%20ms-10B981?style=flat-square)
@@ -136,7 +136,7 @@ When Windows is configured for **7.1 Surround (48 kHz)** on a Creative SB X-Fi, 
 
 ### All-in-One Package (Recommended)
 
-1. Extract the entire archive **`JA_XFi_Smart_51_71_AllInOne_v1.2.3.zip`** to a local folder.
+1. Extract the entire archive **`JA_XFi_Smart_51_71_AllInOne_v1.2.4.zip`** to a local folder.
 2. Double-click **`Install_AllInOne.cmd`** from your **normal Windows desktop session**.
    > **Important:** Do **not** right-click and choose *"Run as administrator"*. The launcher keeps HKCU autostart and Tray execution in your own user session, and requests UAC automatically only for the system-level step.
 3. Accept the UAC prompt when asked. The installer performs:
@@ -149,7 +149,7 @@ When Windows is configured for **7.1 Surround (48 kHz)** on a Creative SB X-Fi, 
    - Restarts `Audiosrv` and launches the Tray App at standard Medium IL.
 4. If any step fails, the launcher window displays the exact cause, warnings, and log file path in `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
 
-> **Upgrading from v1.2.1 or earlier:** Always install **both** the DLL and Tray App from the same `v1.2.3` package. Versions `1.2.2` and later use **SHM v2**, which is not compatible with `v1.2.1`.
+> **Upgrading from v1.2.1 or earlier:** Always install **both** the DLL and Tray App from the same `v1.2.4` package. Versions `1.2.2` and later use **SHM v2**, which is not compatible with `v1.2.1`.
 
 ### Verifying Installation with Test Samples
 

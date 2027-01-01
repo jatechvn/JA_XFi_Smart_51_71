@@ -6,7 +6,7 @@
 
 **适用于 Creative SB X-Fi 的零延迟智能 5.1 传统 (`RL/RR` → `SL/SR`) ↔ 7.1 原生音频路由**
 
-![Version](https://img.shields.io/badge/version-1.2.3-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.2.4-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Language](https://img.shields.io/badge/language-Rust-EA580C?style=flat-square)
 ![Latency](https://img.shields.io/badge/latency-0%20ms-10B981?style=flat-square)
@@ -136,7 +136,7 @@
 
 ### 一体化安装包（推荐）
 
-1. 将 **`JA_XFi_Smart_51_71_AllInOne_v1.2.3.zip`** 完整解压到本地目录。
+1. 将 **`JA_XFi_Smart_51_71_AllInOne_v1.2.4.zip`** 完整解压到本地目录。
 2. 在**普通 Windows 桌面会话**中双击 **`Install_AllInOne.cmd`**。
    > **重要提示：** 请**不要**右键选择“以管理员身份运行”。启动器会在您当前用户会话中保留 HKCU 开机自启与托盘启动，仅在系统级步骤时弹出 UAC 请求提权。
 3. 在 UAC 提示中点击 **是**，安装程序将自动完成以下步骤：
@@ -149,7 +149,7 @@
    - 重启 `Audiosrv` 服务并以普通权限（Medium IL）启动托盘程序。
 4. 若系统级步骤出错，原窗口将直接显示失败原因、警告及 `C:\Windows\Logs\JA_XFi_Smart_51_71\` 中的日志路径。
 
-> **从 v1.2.1 或更早版本升级：** 必须同时从同一个 `v1.2.3` 包安装 DLL 与托盘程序。`1.2.2` 及更高版本使用 **SHM v2** 共享内存布局，与 `v1.2.1` 不兼容。
+> **从 v1.2.1 或更早版本升级：** 必须同时从同一个 `v1.2.4` 包安装 DLL 与托盘程序。`1.2.2` 及更高版本使用 **SHM v2** 共享内存布局，与 `v1.2.1` 不兼容。
 
 ### 使用测试音频验证
 

@@ -50,7 +50,7 @@ if ($PayloadDir) {
     $IniDefaultSrc = $null
 }
 
-Write-Host "=== JA_XFi_Smart_51_71 v1.2.3 All-in-One Installer (Machine Scope) ===" -ForegroundColor Cyan
+Write-Host "=== JA_XFi_Smart_51_71 v1.2.4 All-in-One Installer (Machine Scope) ===" -ForegroundColor Cyan
 
 # The package can be unpacked anywhere. -Path would read [ ] in a folder name as a wildcard.
 if (-not (Test-Path -LiteralPath $DllSrc)) { throw "Missing DLL payload: $DllSrc" }
@@ -212,7 +212,7 @@ try {
     } else {
         $ruleContent = @"
 # Auto-detect 5.1 Legacy (RL/RR -> SL/SR) vs 7.1 Native (all 8ch independent)
-# Managed by JA_XFi_Smart_51_71 v1.2.3 All-in-One
+# Managed by JA_XFi_Smart_51_71 v1.2.4 All-in-One
 Stage: post-mix
 Device: Creative SB X-Fi
 Channel: L R C LFE RL RR SL SR
