@@ -1,23 +1,24 @@
 use core::mem::size_of;
 use core::ptr;
 
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
-    DeleteDC, DeleteObject, Ellipse, LineTo, MoveToEx, SelectObject, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, FF_DONTCARE, FW_BOLD, FW_MEDIUM, FW_NORMAL, HDC, HFONT,
-    OUT_DEFAULT_PRECIS, PS_SOLID, SRCCOPY,
+    DeleteDC, DeleteObject, Ellipse, GetMonitorInfoW, LineTo, MonitorFromPoint, MoveToEx,
+    SelectObject, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, FF_DONTCARE, FW_BOLD,
+    FW_MEDIUM, FW_NORMAL, HDC, HFONT, MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS,
+    PS_SOLID, SRCCOPY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, SetWindowPos, SystemParametersInfoW, HWND_TOPMOST, SPI_GETWORKAREA,
-    SWP_SHOWWINDOW,
+    GetClientRect, GetCursorPos, SetWindowPos, SystemParametersInfoW, HWND_TOPMOST,
+    SPI_GETWORKAREA, SWP_SHOWWINDOW,
 };
 use xfi_shared_ipc::{ControlMode, TelemetrySnapshot, NUM_CHANNELS};
 
-use crate::i18n::{strings, Lang};
+use crate::i18n::{strings, Lang, Strings};
 use crate::meter::{
     draw_channel_meters, draw_meter_strip, draw_text_centered, draw_text_line, fill_circle,
     fill_round_rect,
@@ -186,9 +187,19 @@ pub fn position_bottom_right(hwnd: HWND, scale: f32) {
     let w = ((BASE_W as f32) * scale).round() as i32;
     let h = ((BASE_H as f32) * scale).round() as i32;
     let margin = (12.0 * scale).round() as i32;
-    let mut work: RECT = unsafe { core::mem::zeroed() };
     unsafe {
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as *mut _, 0);
+        let mut pt: POINT = core::mem::zeroed();
+        let _ = GetCursorPos(&mut pt);
+        let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = core::mem::zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        let work = if !hmon.is_null() && GetMonitorInfoW(hmon, &mut mi) != 0 {
+            mi.rcWork
+        } else {
+            let mut wr: RECT = core::mem::zeroed();
+            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut wr as *mut RECT as *mut _, 0);
+            wr
+        };
         let x = (work.right - w - margin).max(work.left);
         let y = (work.bottom - h - margin).max(work.top);
         SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
@@ -328,6 +339,23 @@ unsafe fn draw_theme_icon(hdc: HDC, r: RECT, is_dark: bool, color: u32, bg: u32,
     }
 }
 
+fn host_status(strs: &Strings, connected: bool, live: bool, snap: &TelemetrySnapshot) -> String {
+    if !connected {
+        return strs.host_waiting.to_string();
+    }
+    let sr_khz = (snap.sample_rate_hz as f32) / 1000.0;
+    if !live {
+        return format!("{:.1} kHz • {}", sr_khz, strs.host_standby);
+    }
+    let status = format!("{:.1} kHz • {} ({})", sr_khz, strs.host_live, snap.host_pid);
+    // The meters show one instance only, so say when others are running.
+    if snap.active_instances > 1 {
+        format!("{status} ×{}", snap.active_instances)
+    } else {
+        status
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn paint_popup(
     hwnd: HWND,
@@ -358,7 +386,14 @@ pub unsafe fn paint_popup(
     }
 
     let mem_dc = CreateCompatibleDC(hdc);
+    if mem_dc.is_null() {
+        return;
+    }
     let bmp = CreateCompatibleBitmap(hdc, w, h);
+    if bmp.is_null() {
+        DeleteDC(mem_dc);
+        return;
+    }
     let old_bmp = SelectObject(mem_dc, bmp);
 
     let layout = PopupLayout::compute(w, h, scale);
@@ -368,7 +403,12 @@ pub unsafe fn paint_popup(
     // 1. Canvas background + subtle outer border
     fill_round_rect(
         mem_dc,
-        RECT { left: 0, top: 0, right: w, bottom: h },
+        RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        },
         0,
         palette.bg_canvas,
         Some(palette.border_default),
@@ -378,7 +418,12 @@ pub unsafe fn paint_popup(
     let header_h = s(54);
     fill_round_rect(
         mem_dc,
-        RECT { left: 1, top: 1, right: w - 1, bottom: header_h },
+        RECT {
+            left: 1,
+            top: 1,
+            right: w - 1,
+            bottom: header_h,
+        },
         0,
         palette.header_bg,
         None,
@@ -401,22 +446,26 @@ pub unsafe fn paint_popup(
     draw_text_centered(mem_dc, brand_rect, "JA", rgb(255, 255, 255), fonts.label);
 
     let title_x = brand_rect.right + s(8);
-    draw_text_line(mem_dc, title_x, s(10), "X-Fi Smart 5.1/7.1", palette.text_primary, fonts.title);
+    draw_text_line(
+        mem_dc,
+        title_x,
+        s(10),
+        "X-Fi Smart 5.1/7.1",
+        palette.text_primary,
+        fonts.title,
+    );
 
-    let sr_khz = (snap.sample_rate_hz as f32) / 1000.0;
-    let host_txt = if !connected {
-        strs.host_waiting.to_string()
-    } else if live {
-        format!("{:.1} kHz • {} ({})", sr_khz, strs.host_live, snap.host_pid)
-    } else {
-        format!("{:.1} kHz • {}", sr_khz, strs.host_standby)
-    };
+    let host_txt = host_status(strs, connected, live, snap);
     draw_text_line(
         mem_dc,
         title_x,
         s(31),
         &host_txt,
-        if live { palette.text_secondary } else { palette.text_muted },
+        if live {
+            palette.text_secondary
+        } else {
+            palette.text_muted
+        },
         fonts.mono,
     );
 
@@ -433,7 +482,13 @@ pub unsafe fn paint_popup(
     let pill_bg = palette.pill_bg(palette.header_bg, accent);
     let pill_border = palette.pill_border(palette.header_bg, accent);
     fill_round_rect(mem_dc, badge_rect, s(11), pill_bg, Some(pill_border));
-    fill_circle(mem_dc, badge_rect.left + s(10), (badge_rect.top + badge_rect.bottom) / 2, s(3), accent);
+    fill_circle(
+        mem_dc,
+        badge_rect.left + s(10),
+        (badge_rect.top + badge_rect.bottom) / 2,
+        s(3),
+        accent,
+    );
     let text_rect = RECT {
         left: badge_rect.left + s(16),
         top: badge_rect.top,
@@ -448,7 +503,13 @@ pub unsafe fn paint_popup(
     } else {
         palette.sub_card_bg
     };
-    fill_round_rect(mem_dc, layout.theme_btn, s(6), theme_bg, Some(palette.border_default));
+    fill_round_rect(
+        mem_dc,
+        layout.theme_btn,
+        s(6),
+        theme_bg,
+        Some(palette.border_default),
+    );
     draw_theme_icon(
         mem_dc,
         layout.theme_btn,
@@ -469,7 +530,13 @@ pub unsafe fn paint_popup(
     } else {
         palette.text_secondary
     };
-    fill_round_rect(mem_dc, layout.close_btn, s(6), close_bg, Some(palette.border_default));
+    fill_round_rect(
+        mem_dc,
+        layout.close_btn,
+        s(6),
+        close_bg,
+        Some(palette.border_default),
+    );
     draw_text_centered(mem_dc, layout.close_btn, "×", close_fg, fonts.title);
 
     // 3. Mode segmented dock
@@ -496,8 +563,7 @@ pub unsafe fn paint_popup(
         } else {
             palette.text_secondary
         };
-        let border = if active { None } else { None };
-        fill_round_rect(mem_dc, r, s(7), fill, border);
+        fill_round_rect(mem_dc, r, s(7), fill, None);
         draw_text_centered(mem_dc, r, strs.mode_short(m), fg, fonts.label);
     }
 
@@ -531,7 +597,12 @@ pub unsafe fn paint_popup(
     let footer_top = h - s(78);
     fill_round_rect(
         mem_dc,
-        RECT { left: 1, top: footer_top, right: w - 1, bottom: h - 1 },
+        RECT {
+            left: 1,
+            top: footer_top,
+            right: w - 1,
+            bottom: h - 1,
+        },
         0,
         palette.header_bg,
         None,
@@ -545,9 +616,14 @@ pub unsafe fn paint_popup(
 
     let mix_top = footer_top + s(9);
     let mix_pct = (snap.redirect_mix * 100.0).round() as i32;
-    let latch_txt = if snap.mode == ControlMode::Auto && snap.latched_71 && live {
+    let latch_txt = if snap.mode == ControlMode::Auto
+        && snap.latched_71
+        && live
+        && snap.unlatch_remaining_ms > 0
+    {
         format!(
-            "Redirect Mix: {}%  •  {} {:.1}s",
+            "{}: {}%  •  {} {:.1}s",
+            strs.mix_prefix,
             mix_pct,
             strs.mix_unlatch_in,
             (snap.unlatch_remaining_ms as f32) / 1000.0
@@ -557,9 +633,16 @@ pub unsafe fn paint_popup(
     } else if snap.redirect_mix <= 0.01 {
         strs.mix_native_zero.to_string()
     } else {
-        format!("Redirect Mix: {}% ({})", mix_pct, strs.mix_fading)
+        format!("{}: {}% ({})", strs.mix_prefix, mix_pct, strs.mix_fading)
     };
-    draw_text_line(mem_dc, pad, mix_top, &latch_txt, palette.text_secondary, fonts.small);
+    draw_text_line(
+        mem_dc,
+        pad,
+        mix_top,
+        &latch_txt,
+        palette.text_secondary,
+        fonts.small,
+    );
 
     draw_meter_strip(
         mem_dc,
@@ -575,7 +658,14 @@ pub unsafe fn paint_popup(
         palette.meter_track,
     );
 
-    draw_text_line(mem_dc, pad, h - s(31), strs.unlatch_label, palette.text_muted, fonts.small);
+    draw_text_line(
+        mem_dc,
+        pad,
+        h - s(31),
+        strs.unlatch_label,
+        palette.text_muted,
+        fonts.small,
+    );
     for (ms, r) in layout.unlatch_btns {
         let active = snap.unlatch_silence_ms == ms;
         let hovered = hover == HitTarget::Unlatch(ms);
@@ -591,7 +681,11 @@ pub unsafe fn paint_popup(
         } else {
             Some(palette.border_default)
         };
-        let fg = if active { palette.cyan } else { palette.text_secondary };
+        let fg = if active {
+            palette.cyan
+        } else {
+            palette.text_secondary
+        };
         fill_round_rect(mem_dc, r, s(5), fill, border);
         let lbl = format!("{:.1}s", (ms as f32) / 1000.0);
         draw_text_centered(mem_dc, r, &lbl, fg, fonts.mono_bold);
@@ -601,4 +695,32 @@ pub unsafe fn paint_popup(
     SelectObject(mem_dc, old_bmp);
     DeleteObject(bmp);
     DeleteDC(mem_dc);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_names_the_instance_count_only_when_it_matters() {
+        let strs = strings(Lang::En);
+        let snap = |active_instances| TelemetrySnapshot {
+            host_pid: 1234,
+            active_instances,
+            ..TelemetrySnapshot::default()
+        };
+        assert_eq!(
+            host_status(strs, true, true, &snap(1)),
+            "48.0 kHz • Live (1234)"
+        );
+        assert_eq!(
+            host_status(strs, true, true, &snap(2)),
+            "48.0 kHz • Live (1234) ×2"
+        );
+        assert_eq!(
+            host_status(strs, true, false, &snap(2)),
+            "48.0 kHz • Standby"
+        );
+        assert_eq!(host_status(strs, false, false, &snap(0)), strs.host_waiting);
+    }
 }

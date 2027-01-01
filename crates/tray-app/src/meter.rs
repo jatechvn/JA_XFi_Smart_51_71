@@ -122,14 +122,22 @@ pub unsafe fn draw_meter_strip(
             right: (x + fill_w).min(x + w),
             bottom: y + h,
         };
-        let bar_c = if rms_norm > 0.96 { clip_color } else { fill_color };
+        let bar_c = if rms_norm > 0.96 {
+            clip_color
+        } else {
+            fill_color
+        };
         fill_round_rect(hdc, bar, (h / 2).max(2), bar_c, None);
     }
 
     if peak_norm > 0.015 {
         let px = x + ((w as f32) * peak_norm.clamp(0.0, 1.0)).round() as i32;
         let px_clamped = px.clamp(x + 1, x + w - 1);
-        let tick_c = if peak_norm > 0.97 { clip_color } else { peak_color };
+        let tick_c = if peak_norm > 0.97 {
+            clip_color
+        } else {
+            peak_color
+        };
         let pen = CreatePen(PS_SOLID, 2, tick_c);
         let old_p = SelectObject(hdc, pen);
         MoveToEx(hdc, px_clamped, y, core::ptr::null_mut());
@@ -170,42 +178,72 @@ pub unsafe fn draw_channel_meters(
     let bar_h = s(6);
 
     // Legend header
-    draw_text_line(hdc, left + s(4), top, strs.col_ch, palette.text_muted, font_small);
+    draw_text_line(
+        hdc,
+        left + s(4),
+        top,
+        strs.col_ch,
+        palette.text_muted,
+        font_small,
+    );
 
     let leg_y = top + s(4);
     fill_round_rect(
         hdc,
-        RECT { left: bar_x, top: leg_y, right: bar_x + s(8), bottom: leg_y + s(6) },
+        RECT {
+            left: bar_x,
+            top: leg_y,
+            right: bar_x + s(8),
+            bottom: leg_y + s(6),
+        },
         s(2),
         palette.cyan,
         None,
     );
-    draw_text_line(hdc, bar_x + s(12), top, strs.legend_in, palette.text_muted, font_small);
+    draw_text_line(
+        hdc,
+        bar_x + s(12),
+        top,
+        strs.legend_in,
+        palette.text_muted,
+        font_small,
+    );
 
     let out_leg_x = bar_x + s(88);
     fill_round_rect(
         hdc,
-        RECT { left: out_leg_x, top: leg_y, right: out_leg_x + s(8), bottom: leg_y + s(6) },
+        RECT {
+            left: out_leg_x,
+            top: leg_y,
+            right: out_leg_x + s(8),
+            bottom: leg_y + s(6),
+        },
         s(2),
         palette.emerald,
         None,
     );
-    draw_text_line(hdc, out_leg_x + s(12), top, strs.legend_out, palette.text_muted, font_small);
+    draw_text_line(
+        hdc,
+        out_leg_x + s(12),
+        top,
+        strs.legend_out,
+        palette.text_muted,
+        font_small,
+    );
 
-    draw_text_right(hdc, left + width - s(4), top, strs.col_out_db, palette.text_muted, font_small);
+    draw_text_right(
+        hdc,
+        left + width - s(4),
+        top,
+        strs.col_out_db,
+        palette.text_muted,
+        font_small,
+    );
 
     let rows_top = top + s(18);
     let redirecting = redirect_mix > 0.5;
-    let peak_in_color = if palette.is_dark {
-        crate::theme::rgb(0xBA, 0xE6, 0xFD)
-    } else {
-        palette.primary
-    };
-    let peak_out_color = if palette.is_dark {
-        crate::theme::rgb(0xD1, 0xFA, 0xE5)
-    } else {
-        crate::theme::rgb(0x04, 0x78, 0x57)
-    };
+    let peak_in_color = palette.peak_tick;
+    let peak_out_color = palette.peak_tick;
 
     for ch in 0..NUM_CHANNELS {
         let extra = if ch >= 4 { group_gap } else { 0 };
@@ -249,13 +287,20 @@ pub unsafe fn draw_channel_meters(
         fill_round_rect(hdc, row_rect, s(6), row_bg, row_border);
 
         let name_color = if is_redirect_active {
-            palette.emerald
+            palette.emerald_badge_text
         } else if is_surround {
             palette.text_secondary
         } else {
             palette.text_primary
         };
-        draw_text_line(hdc, left + s(8), ry + s(5), CHANNEL_NAMES[ch], name_color, font_mono_bold);
+        draw_text_line(
+            hdc,
+            left + s(8),
+            ry + s(5),
+            CHANNEL_NAMES[ch],
+            name_color,
+            font_mono_bold,
+        );
 
         let actual_bar_w = if ch >= 4 && is_redirect_active {
             bar_w - badge_w
@@ -271,7 +316,7 @@ pub unsafe fn draw_channel_meters(
             bar_h,
             norm_db(in_rms[ch]),
             norm_db(in_peak[ch]),
-            palette.cyan,
+            palette.meter_in_fill,
             peak_in_color,
             palette.rose,
             palette.meter_track,
@@ -284,7 +329,7 @@ pub unsafe fn draw_channel_meters(
             bar_h,
             norm_db(out_rms[ch]),
             norm_db(out_peak[ch]),
-            palette.emerald,
+            palette.meter_out_fill,
             peak_out_color,
             palette.rose,
             palette.meter_track,
@@ -310,7 +355,13 @@ pub unsafe fn draw_channel_meters(
                 palette.pill_bg(row_bg, palette.emerald),
                 Some(palette.pill_border(row_bg, palette.emerald)),
             );
-            draw_text_centered(hdc, tag_rect, tag, palette.emerald, font_mono_bold);
+            draw_text_centered(
+                hdc,
+                tag_rect,
+                tag,
+                palette.emerald_badge_text,
+                font_mono_bold,
+            );
         }
 
         let db_str = format_db(out_peak[ch]);
@@ -319,7 +370,11 @@ pub unsafe fn draw_channel_meters(
             left + width - s(7),
             ry + s(6),
             &db_str,
-            if out_peak[ch] > 2.5e-4 { palette.text_secondary } else { palette.text_muted },
+            if out_peak[ch] > 2.5e-4 {
+                palette.text_secondary
+            } else {
+                palette.text_muted
+            },
             font_mono,
         );
     }

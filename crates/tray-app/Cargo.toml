@@ -1,6 +1,6 @@
 [package]
 name = "xfi_smart_tray"
-version = "1.2.1"
+version = "1.2.2"
 edition = "2021"
 
 [dependencies]

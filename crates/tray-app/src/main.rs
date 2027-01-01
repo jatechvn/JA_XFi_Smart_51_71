@@ -8,8 +8,11 @@ mod prefs;
 mod theme;
 mod tray;
 
+use core::cell::RefCell;
 use core::mem::size_of;
 use core::ptr;
+use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
@@ -28,21 +31,23 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetWindowLongPtrW, KillTimer, LoadCursorW, LoadImageW, PostMessageW,
     PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWLP_USERDATA, IDC_ARROW,
-    IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
-    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
+    IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MB_ICONWARNING, MSG, SWP_NOACTIVATE, SWP_NOZORDER,
+    SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
     WM_ENDSESSION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP,
     WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP,
 };
-use xfi_shared_ipc::config::PersistedConfig;
+use xfi_shared_ipc::config::{PersistedConfig, CONFIG_PATH};
 use xfi_shared_ipc::shm::ShmClient;
-use xfi_shared_ipc::{ControlMode, TelemetrySnapshot, NUM_CHANNELS};
+use xfi_shared_ipc::{ControlMode, ControlState, SharedState, TelemetrySnapshot, NUM_CHANNELS};
 
 use i18n::{strings, Lang};
 use popup::{
     apply_win11_style, paint_popup, position_bottom_right, HitTarget, PopupLayout, UiFonts,
 };
-use prefs::{windows_apps_use_light_theme, windows_system_uses_light_theme, LangPref, ThemePref, UiPrefs};
+use prefs::{
+    windows_apps_use_light_theme, windows_system_uses_light_theme, LangPref, ThemePref, UiPrefs,
+};
 use theme::UiPalette;
 use tray::{
     show_context_menu, IconKind, TrayIcon, IDM_AUTOSTART, IDM_EXIT, IDM_LANG_AUTO, IDM_LANG_EN,
@@ -50,6 +55,11 @@ use tray::{
     IDM_SHOW_POPUP, IDM_THEME_AUTO, IDM_THEME_DARK, IDM_THEME_LIGHT, IDM_THRESH_60, IDM_THRESH_72,
     IDM_THRESH_84, IDM_UNLATCH_1500, IDM_UNLATCH_2500, IDM_UNLATCH_5000, WM_TRAYICON,
 };
+
+#[link(name = "user32")]
+extern "system" {
+    fn MessageBeep(u_type: u32) -> i32;
+}
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -97,6 +107,85 @@ fn lparam_is_immersive_color_set(lp: LPARAM) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlPatch {
+    Mode(ControlMode),
+    UnlatchMs(u32),
+    ThresholdDbX10(i32),
+}
+
+impl ControlPatch {
+    /// Changes only the field the user clicked.
+    fn apply_to(self, current: PersistedConfig) -> PersistedConfig {
+        match self {
+            Self::Mode(mode) => PersistedConfig { mode, ..current },
+            Self::UnlatchMs(unlatch_silence_ms) => PersistedConfig {
+                unlatch_silence_ms,
+                ..current
+            },
+            Self::ThresholdDbX10(threshold_db_x10) => PersistedConfig {
+                threshold_db_x10,
+                ..current
+            },
+        }
+    }
+}
+
+fn control_to_config(control: ControlState) -> PersistedConfig {
+    PersistedConfig {
+        mode: control.mode,
+        unlatch_silence_ms: control.unlatch_silence_ms,
+        threshold_db_x10: control.threshold_db_x10,
+    }
+}
+
+/// Saves the patched settings to `path`, then changes the live control if the
+/// plugin is running. On error neither the file nor the live control changed.
+fn save_and_apply_patch(
+    path: &Path,
+    live: Option<&SharedState>,
+    patch: ControlPatch,
+) -> io::Result<PersistedConfig> {
+    let next = || {
+        let current = match live {
+            Some(state) => control_to_config(state.load_control()),
+            None => PersistedConfig::load_for_edit(path)?,
+        };
+        Ok(patch.apply_to(current))
+    };
+    // CAS on the 64-bit control word, so concurrent updates to the other
+    // fields survive.
+    let apply = || {
+        if let Some(state) = live {
+            state.update_control(|control| {
+                let cfg = patch.apply_to(control_to_config(control));
+                (cfg.mode, cfg.unlatch_silence_ms, cfg.threshold_db_x10)
+            });
+        }
+    };
+    PersistedConfig::update_file(path, next, apply)
+}
+
+/// A block that is being written right now is skipped: the next poll shows it whole.
+/// A publisher that stopped inside a block never finishes it, and then the settings
+/// in the snapshot must still reach the screen.
+fn is_worth_showing(snap: &TelemetrySnapshot, live: bool) -> bool {
+    snap.is_complete || !live
+}
+
+/// Returns the mapping to switch to, if there is a better one than `current`.
+/// Only the audio service creates the Global mapping, so it always wins over the
+/// Local one of a test host.
+fn better_mapping(
+    current: Option<&ShmClient>,
+    open_global: impl FnOnce() -> Option<ShmClient>,
+) -> Option<ShmClient> {
+    if current.is_some_and(ShmClient::is_global) {
+        return None;
+    }
+    open_global()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct VisualSig {
     connected: bool,
     live: bool,
@@ -108,6 +197,7 @@ struct VisualSig {
     unlatch_ms: u32,
     rem_tenths: u32,
     host_pid: u32,
+    instances: u32,
     is_dark: bool,
     lang: Lang,
 }
@@ -148,7 +238,7 @@ impl AppState {
         let lang = Lang::resolve(prefs.lang);
         apply_win11_style(hwnd, is_dark);
 
-        let cfg = PersistedConfig::load_default();
+        let mut cfg = PersistedConfig::load_default();
         let shm = ShmClient::try_open();
         let mut snap = TelemetrySnapshot {
             mode: cfg.mode,
@@ -157,7 +247,11 @@ impl AppState {
             ..Default::default()
         };
         if let Some(c) = shm.as_ref() {
+            // B3: adopt live control from SHM rather than overwriting it on connect
             snap = c.state().read_snapshot();
+            cfg.mode = snap.mode;
+            cfg.unlatch_silence_ms = snap.unlatch_silence_ms;
+            cfg.threshold_db_x10 = snap.threshold_db_x10;
         }
         let scale = window_scale(hwnd);
         let past = Instant::now() - Duration::from_secs(5);
@@ -192,6 +286,23 @@ impl AppState {
         s
     }
 
+    /// B3: adopts the live control of a new mapping, never overwrites it.
+    fn connect(&mut self, client: ShmClient) {
+        let snap = client.state().read_snapshot();
+        self.cfg.mode = snap.mode;
+        self.cfg.unlatch_silence_ms = snap.unlatch_silence_ms;
+        self.cfg.threshold_db_x10 = snap.threshold_db_x10;
+        self.snap = snap;
+        self.shm = Some(client);
+        self.last_heartbeat = 0;
+    }
+
+    fn upgrade_to_global(&mut self) {
+        if let Some(global) = better_mapping(self.shm.as_ref(), ShmClient::try_open_global) {
+            self.connect(global);
+        }
+    }
+
     fn visual_sig(&self) -> VisualSig {
         VisualSig {
             connected: self.shm.is_some(),
@@ -204,6 +315,7 @@ impl AppState {
             unlatch_ms: self.snap.unlatch_silence_ms,
             rem_tenths: self.snap.unlatch_remaining_ms / 100,
             host_pid: self.snap.host_pid,
+            instances: self.snap.active_instances,
             is_dark: self.is_dark,
             lang: self.lang,
         }
@@ -216,34 +328,11 @@ impl AppState {
         }
     }
 
-    fn show_popup(&mut self) {
-        let scale = window_scale(self.hwnd);
-        self.refresh_system_theme();
-        self.poll_shm();
-        position_bottom_right(self.hwnd, scale);
-        self.visible = true;
-        self.set_timer_mode(true);
-        unsafe {
-            SetForegroundWindow(self.hwnd);
-            InvalidateRect(self.hwnd, ptr::null(), 0);
-        }
-    }
-
-    fn hide_popup(&mut self) {
-        if !self.visible {
-            return;
-        }
-        self.visible = false;
-        self.hover = HitTarget::None;
-        self.tracking_mouse = false;
-        self.set_timer_mode(false);
-        unsafe {
-            ShowWindow(self.hwnd, SW_HIDE);
-        }
-    }
-
     fn refresh_system_theme(&mut self) {
-        let new_dark = self.prefs.theme.resolve_is_dark(windows_apps_use_light_theme());
+        let new_dark = self
+            .prefs
+            .theme
+            .resolve_is_dark(windows_apps_use_light_theme());
         let new_tb_light = windows_system_uses_light_theme();
         let changed = new_dark != self.is_dark || new_tb_light != self.taskbar_is_light;
         self.is_dark = new_dark;
@@ -261,7 +350,11 @@ impl AppState {
 
     fn set_theme_pref(&mut self, pref: ThemePref) {
         self.prefs.theme = pref;
-        let _ = self.prefs.save();
+        if !self.prefs.save() {
+            unsafe {
+                MessageBeep(MB_ICONWARNING);
+            }
+        }
         self.is_dark = pref.resolve_is_dark(windows_apps_use_light_theme());
         apply_win11_style(self.hwnd, self.is_dark);
         self.update_tray();
@@ -274,7 +367,11 @@ impl AppState {
 
     fn set_lang_pref(&mut self, pref: LangPref) {
         self.prefs.lang = pref;
-        let _ = self.prefs.save();
+        if !self.prefs.save() {
+            unsafe {
+                MessageBeep(MB_ICONWARNING);
+            }
+        }
         self.lang = Lang::resolve(pref);
         self.update_tray();
         if self.visible {
@@ -284,23 +381,35 @@ impl AppState {
         }
     }
 
-    fn apply_setting(&mut self, mode: ControlMode, unlatch_ms: u32, thresh_db_x10: i32) {
-        self.cfg.mode = mode;
-        self.cfg.unlatch_silence_ms = unlatch_ms;
-        self.cfg.threshold_db_x10 = thresh_db_x10;
-        let _ = self.cfg.save_default();
-
+    fn apply_patch(&mut self, patch: ControlPatch) {
+        // Not left to the next poll: a change written to the Local mapping would
+        // be undone when the poll adopts the older control of the Global one.
+        self.upgrade_to_global();
         if self.shm.is_none() {
             self.shm = ShmClient::try_open();
         }
+        let live = self.shm.as_ref().map(ShmClient::state);
+        match save_and_apply_patch(Path::new(CONFIG_PATH), live, patch) {
+            Ok(cfg) => self.cfg = cfg,
+            Err(e) => {
+                let strs = strings(self.lang);
+                self.tray.show_warning(
+                    strs.save_failed_title,
+                    &format!("{}\n{e}", strs.save_failed_body),
+                );
+                unsafe {
+                    MessageBeep(MB_ICONWARNING);
+                }
+            }
+        }
         if let Some(c) = self.shm.as_ref() {
-            c.state().apply_control(mode, unlatch_ms, thresh_db_x10);
             self.snap = c.state().read_snapshot();
         } else {
-            self.snap.mode = mode;
-            self.snap.unlatch_silence_ms = unlatch_ms;
-            self.snap.threshold_db_x10 = thresh_db_x10;
+            self.snap.mode = self.cfg.mode;
+            self.snap.unlatch_silence_ms = self.cfg.unlatch_silence_ms;
+            self.snap.threshold_db_x10 = self.cfg.threshold_db_x10;
         }
+
         self.update_tray();
         self.last_visual_sig = Some(self.visual_sig());
         if self.visible {
@@ -320,32 +429,19 @@ impl AppState {
             self.refresh_system_theme();
         }
 
-        // Periodically try to upgrade from disconnected or Local\ fallback to Global\ SHM
         if let Some(c) = self.shm.as_ref() {
             if !c.is_global()
                 && now.duration_since(self.last_global_check_at)
                     >= Duration::from_millis(GLOBAL_UPGRADE_MS)
             {
                 self.last_global_check_at = now;
-                if let Some(global) = ShmClient::try_open_global() {
-                    global.state().apply_control(
-                        self.cfg.mode,
-                        self.cfg.unlatch_silence_ms,
-                        self.cfg.threshold_db_x10,
-                    );
-                    self.shm = Some(global);
-                    self.last_heartbeat = 0;
-                }
+                self.upgrade_to_global();
             }
-        } else if now.duration_since(self.last_reconnect_at) >= Duration::from_millis(RECONNECT_MS) {
+        } else if now.duration_since(self.last_reconnect_at) >= Duration::from_millis(RECONNECT_MS)
+        {
             self.last_reconnect_at = now;
-            self.shm = ShmClient::try_open();
-            if let Some(c) = self.shm.as_ref() {
-                c.state().apply_control(
-                    self.cfg.mode,
-                    self.cfg.unlatch_silence_ms,
-                    self.cfg.threshold_db_x10,
-                );
+            if let Some(client) = ShmClient::try_open() {
+                self.connect(client);
             }
         }
 
@@ -360,7 +456,9 @@ impl AppState {
             {
                 self.live = false;
             }
-            self.snap = snap;
+            if is_worth_showing(&snap, self.live) {
+                self.snap = snap;
+            }
         } else {
             self.live = false;
             self.snap.mode = self.cfg.mode;
@@ -394,10 +492,18 @@ impl AppState {
                     self.display_out_peak[ch] *= decay;
                     self.display_in_rms[ch] *= decay;
                     self.display_out_rms[ch] *= decay;
-                    if self.display_in_peak[ch] < 1.0e-5 { self.display_in_peak[ch] = 0.0; }
-                    if self.display_out_peak[ch] < 1.0e-5 { self.display_out_peak[ch] = 0.0; }
-                    if self.display_in_rms[ch] < 1.0e-5 { self.display_in_rms[ch] = 0.0; }
-                    if self.display_out_rms[ch] < 1.0e-5 { self.display_out_rms[ch] = 0.0; }
+                    if self.display_in_peak[ch] < 1.0e-5 {
+                        self.display_in_peak[ch] = 0.0;
+                    }
+                    if self.display_out_peak[ch] < 1.0e-5 {
+                        self.display_out_peak[ch] = 0.0;
+                    }
+                    if self.display_in_rms[ch] < 1.0e-5 {
+                        self.display_in_rms[ch] = 0.0;
+                    }
+                    if self.display_out_rms[ch] < 1.0e-5 {
+                        self.display_out_rms[ch] = 0.0;
+                    }
                 }
             }
         }
@@ -407,7 +513,7 @@ impl AppState {
         let sig_changed = self.last_visual_sig != Some(sig);
         self.last_visual_sig = Some(sig);
 
-        // Zero-repaint idle optimization: only invalidate when live audio, decaying meters, or UI state changed.
+        // Zero-repaint when idle & meters settled
         if self.visible && (meter_changed || sig_changed) {
             unsafe {
                 InvalidateRect(self.hwnd, ptr::null(), 0);
@@ -439,37 +545,6 @@ impl AppState {
         };
         self.tray.update(kind, self.taskbar_is_light, &tip);
     }
-
-    fn handle_command(&mut self, id: usize) {
-        match id {
-            IDM_MODE_AUTO => self.apply_setting(ControlMode::Auto, self.cfg.unlatch_silence_ms, self.cfg.threshold_db_x10),
-            IDM_MODE_FORCE_71 => self.apply_setting(ControlMode::Force71Native, self.cfg.unlatch_silence_ms, self.cfg.threshold_db_x10),
-            IDM_MODE_FORCE_51 => self.apply_setting(ControlMode::Force51ToSide, self.cfg.unlatch_silence_ms, self.cfg.threshold_db_x10),
-            IDM_MODE_BYPASS => self.apply_setting(ControlMode::Bypass, self.cfg.unlatch_silence_ms, self.cfg.threshold_db_x10),
-            IDM_UNLATCH_1500 => self.apply_setting(self.cfg.mode, 1500, self.cfg.threshold_db_x10),
-            IDM_UNLATCH_2500 => self.apply_setting(self.cfg.mode, 2500, self.cfg.threshold_db_x10),
-            IDM_UNLATCH_5000 => self.apply_setting(self.cfg.mode, 5000, self.cfg.threshold_db_x10),
-            IDM_THRESH_60 => self.apply_setting(self.cfg.mode, self.cfg.unlatch_silence_ms, -600),
-            IDM_THRESH_72 => self.apply_setting(self.cfg.mode, self.cfg.unlatch_silence_ms, -720),
-            IDM_THRESH_84 => self.apply_setting(self.cfg.mode, self.cfg.unlatch_silence_ms, -840),
-            IDM_THEME_AUTO => self.set_theme_pref(ThemePref::Auto),
-            IDM_THEME_DARK => self.set_theme_pref(ThemePref::Dark),
-            IDM_THEME_LIGHT => self.set_theme_pref(ThemePref::Light),
-            IDM_LANG_AUTO => self.set_lang_pref(LangPref::Auto),
-            IDM_LANG_EN => self.set_lang_pref(LangPref::En),
-            IDM_LANG_VI => self.set_lang_pref(LangPref::Vi),
-            IDM_LANG_ZH => self.set_lang_pref(LangPref::Zh),
-            IDM_SHOW_POPUP => self.show_popup(),
-            IDM_AUTOSTART => {
-                let enabled = autostart::is_enabled();
-                let _ = autostart::set_enabled(!enabled);
-            }
-            IDM_EXIT => unsafe {
-                DestroyWindow(self.hwnd);
-            },
-            _ => {}
-        }
-    }
 }
 
 fn window_scale(hwnd: HWND) -> f32 {
@@ -487,21 +562,72 @@ fn lparam_xy(lp: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
+/// Drops all `RefCell` borrows BEFORE invoking re-entrant Win32 APIs (`ShowWindow`,
+/// `SetWindowPos`, `SetForegroundWindow`, `TrackPopupMenuEx`, `DestroyWindow`).
+fn do_show_popup(cell: &RefCell<AppState>, hwnd: HWND) {
+    let scale = {
+        let Ok(mut app) = cell.try_borrow_mut() else {
+            return;
+        };
+        app.refresh_system_theme();
+        app.poll_shm();
+        app.visible = true;
+        app.set_timer_mode(true);
+        window_scale(hwnd)
+    };
+    position_bottom_right(hwnd, scale);
+    unsafe {
+        SetForegroundWindow(hwnd);
+        InvalidateRect(hwnd, ptr::null(), 0);
+    }
+}
+
+fn do_hide_popup(cell: &RefCell<AppState>, hwnd: HWND) {
+    let should_hide = {
+        let Ok(mut app) = cell.try_borrow_mut() else {
+            return;
+        };
+        if !app.visible {
+            false
+        } else {
+            app.visible = false;
+            app.hover = HitTarget::None;
+            app.tracking_mouse = false;
+            app.set_timer_mode(false);
+            true
+        }
+    };
+    if should_hide {
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let ptr_state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState;
+    let ptr_state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<AppState>;
     if ptr_state.is_null() {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    let app = &mut *ptr_state;
+    let cell = &*ptr_state;
 
-    if msg == app.msg_taskbar_created && app.msg_taskbar_created != 0 {
-        let strs = strings(app.lang);
-        let kind = IconKind::from_state(app.live, app.snap.active_state, app.snap.mode);
-        let tip = format!(
-            "X-Fi Smart 5.1/7.1 — {}",
-            strs.state_badge(app.live, app.snap.active_state, app.snap.mode)
-        );
-        app.tray.add_or_restore(kind, app.taskbar_is_light, &tip);
+    // Handle TaskbarCreated outside any long borrow
+    let taskbar_msg = cell
+        .try_borrow()
+        .ok()
+        .map(|a| a.msg_taskbar_created)
+        .unwrap_or(0);
+    if msg == taskbar_msg && taskbar_msg != 0 {
+        if let Ok(mut app) = cell.try_borrow_mut() {
+            let strs = strings(app.lang);
+            let kind = IconKind::from_state(app.live, app.snap.active_state, app.snap.mode);
+            let tip = format!(
+                "X-Fi Smart 5.1/7.1 — {}",
+                strs.state_badge(app.live, app.snap.active_state, app.snap.mode)
+            );
+            let tb_light = app.taskbar_is_light;
+            app.tray.add_or_restore(kind, tb_light, &tip);
+        }
         return 0;
     }
 
@@ -510,45 +636,55 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let ev = (lp & 0xFFFF) as u32;
             match ev {
                 WM_LBUTTONUP => {
-                    if app.visible {
-                        app.hide_popup();
+                    let is_vis = cell.try_borrow().ok().is_some_and(|a| a.visible);
+                    if is_vis {
+                        do_hide_popup(cell, hwnd);
                     } else {
-                        app.show_popup();
+                        do_show_popup(cell, hwnd);
                     }
                 }
                 WM_RBUTTONUP => {
-                    let strs = strings(app.lang);
-                    show_context_menu(
-                        hwnd,
-                        strs,
-                        app.snap.mode,
-                        app.snap.unlatch_silence_ms,
-                        app.snap.threshold_db_x10,
-                        app.prefs.theme,
-                        app.prefs.lang,
-                    );
+                    // Snapshot menu parameters and release borrow before TrackPopupMenuEx!
+                    let menu_args = cell.try_borrow().ok().map(|app| {
+                        (
+                            strings(app.lang),
+                            app.snap.mode,
+                            app.snap.unlatch_silence_ms,
+                            app.snap.threshold_db_x10,
+                            app.prefs.theme,
+                            app.prefs.lang,
+                        )
+                    });
+                    if let Some((strs, mode, ms, db, tpref, lpref)) = menu_args {
+                        show_context_menu(hwnd, strs, mode, ms, db, tpref, lpref);
+                    }
                 }
                 _ => {}
             }
             0
         }
         WM_APP_SHOW_POPUP => {
-            app.show_popup();
+            do_show_popup(cell, hwnd);
             0
         }
         WM_SETTINGCHANGE => {
             if lparam_is_immersive_color_set(lp) {
-                app.refresh_system_theme();
+                if let Ok(mut app) = cell.try_borrow_mut() {
+                    app.refresh_system_theme();
+                }
             }
             0
         }
         WM_THEMECHANGED => {
-            app.refresh_system_theme();
+            if let Ok(mut app) = cell.try_borrow_mut() {
+                app.refresh_system_theme();
+            }
             0
         }
         WM_DPICHANGED => {
             if lp != 0 {
                 let suggested = *(lp as *const RECT);
+                let is_vis = cell.try_borrow().ok().is_some_and(|a| a.visible);
                 SetWindowPos(
                     hwnd,
                     ptr::null_mut(),
@@ -558,7 +694,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     suggested.bottom - suggested.top,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
-                if app.visible {
+                if is_vis {
                     InvalidateRect(hwnd, ptr::null(), 0);
                 }
             }
@@ -566,29 +702,84 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_TIMER => {
             if wp == TIMER_POLL_ID {
-                app.poll_shm();
+                if let Ok(mut app) = cell.try_borrow_mut() {
+                    app.poll_shm();
+                }
             }
             0
         }
         WM_COMMAND => {
             let id = wp & 0xFFFF;
-            app.handle_command(id);
+            if id == IDM_SHOW_POPUP {
+                do_show_popup(cell, hwnd);
+            } else if id == IDM_EXIT {
+                DestroyWindow(hwnd);
+            } else if let Ok(mut app) = cell.try_borrow_mut() {
+                match id {
+                    IDM_MODE_AUTO => app.apply_patch(ControlPatch::Mode(ControlMode::Auto)),
+                    IDM_MODE_FORCE_71 => {
+                        app.apply_patch(ControlPatch::Mode(ControlMode::Force71Native))
+                    }
+                    IDM_MODE_FORCE_51 => {
+                        app.apply_patch(ControlPatch::Mode(ControlMode::Force51ToSide))
+                    }
+                    IDM_MODE_BYPASS => app.apply_patch(ControlPatch::Mode(ControlMode::Bypass)),
+                    IDM_UNLATCH_1500 => app.apply_patch(ControlPatch::UnlatchMs(1500)),
+                    IDM_UNLATCH_2500 => app.apply_patch(ControlPatch::UnlatchMs(2500)),
+                    IDM_UNLATCH_5000 => app.apply_patch(ControlPatch::UnlatchMs(5000)),
+                    IDM_THRESH_60 => app.apply_patch(ControlPatch::ThresholdDbX10(-600)),
+                    IDM_THRESH_72 => app.apply_patch(ControlPatch::ThresholdDbX10(-720)),
+                    IDM_THRESH_84 => app.apply_patch(ControlPatch::ThresholdDbX10(-840)),
+                    IDM_THEME_AUTO => app.set_theme_pref(ThemePref::Auto),
+                    IDM_THEME_DARK => app.set_theme_pref(ThemePref::Dark),
+                    IDM_THEME_LIGHT => app.set_theme_pref(ThemePref::Light),
+                    IDM_LANG_AUTO => app.set_lang_pref(LangPref::Auto),
+                    IDM_LANG_EN => app.set_lang_pref(LangPref::En),
+                    IDM_LANG_VI => app.set_lang_pref(LangPref::Vi),
+                    IDM_LANG_ZH => app.set_lang_pref(LangPref::Zh),
+                    IDM_AUTOSTART => {
+                        let enabled = autostart::is_enabled();
+                        if !autostart::set_enabled(!enabled) {
+                            MessageBeep(MB_ICONWARNING);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             0
         }
         WM_ACTIVATE => {
             if (wp & 0xFFFF) == (WA_INACTIVE as usize) {
-                app.hide_popup();
+                do_hide_popup(cell, hwnd);
             }
             0
         }
         WM_KEYDOWN => {
             if wp == (VK_ESCAPE as usize) {
-                app.hide_popup();
+                do_hide_popup(cell, hwnd);
             }
             0
         }
         WM_MOUSEMOVE => {
-            if !app.tracking_mouse {
+            let (x, y) = lparam_xy(lp);
+            let mut cr: RECT = core::mem::zeroed();
+            GetClientRect(hwnd, &mut cr);
+            let layout =
+                PopupLayout::compute(cr.right - cr.left, cr.bottom - cr.top, window_scale(hwnd));
+            let hit = layout.hit_test(x, y);
+            let need_track = {
+                if let Ok(mut app) = cell.try_borrow_mut() {
+                    let nt = !app.tracking_mouse;
+                    if hit != app.hover {
+                        app.hover = hit;
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                    nt
+                } else {
+                    false
+                }
+            };
+            if need_track {
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE,
@@ -596,25 +787,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     dwHoverTime: 0,
                 };
                 if TrackMouseEvent(&mut tme) != 0 {
-                    app.tracking_mouse = true;
+                    if let Ok(mut app) = cell.try_borrow_mut() {
+                        app.tracking_mouse = true;
+                    }
                 }
-            }
-            let (x, y) = lparam_xy(lp);
-            let mut cr: RECT = core::mem::zeroed();
-            GetClientRect(hwnd, &mut cr);
-            let layout = PopupLayout::compute(cr.right - cr.left, cr.bottom - cr.top, window_scale(hwnd));
-            let hit = layout.hit_test(x, y);
-            if hit != app.hover {
-                app.hover = hit;
-                InvalidateRect(hwnd, ptr::null(), 0);
             }
             0
         }
         WM_MOUSELEAVE => {
-            app.tracking_mouse = false;
-            if app.hover != HitTarget::None {
-                app.hover = HitTarget::None;
-                InvalidateRect(hwnd, ptr::null(), 0);
+            if let Ok(mut app) = cell.try_borrow_mut() {
+                app.tracking_mouse = false;
+                if app.hover != HitTarget::None {
+                    app.hover = HitTarget::None;
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
             }
             0
         }
@@ -622,22 +808,29 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let (x, y) = lparam_xy(lp);
             let mut cr: RECT = core::mem::zeroed();
             GetClientRect(hwnd, &mut cr);
-            let layout = PopupLayout::compute(cr.right - cr.left, cr.bottom - cr.top, window_scale(hwnd));
+            let layout =
+                PopupLayout::compute(cr.right - cr.left, cr.bottom - cr.top, window_scale(hwnd));
             match layout.hit_test(x, y) {
-                HitTarget::CloseBtn => app.hide_popup(),
+                HitTarget::CloseBtn => do_hide_popup(cell, hwnd),
                 HitTarget::ThemeBtn => {
-                    let next = match app.prefs.theme {
-                        ThemePref::Auto => ThemePref::Light,
-                        ThemePref::Light => ThemePref::Dark,
-                        ThemePref::Dark => ThemePref::Auto,
-                    };
-                    app.set_theme_pref(next);
+                    if let Ok(mut app) = cell.try_borrow_mut() {
+                        let next = match app.prefs.theme {
+                            ThemePref::Auto => ThemePref::Light,
+                            ThemePref::Light => ThemePref::Dark,
+                            ThemePref::Dark => ThemePref::Auto,
+                        };
+                        app.set_theme_pref(next);
+                    }
                 }
                 HitTarget::Mode(m) => {
-                    app.apply_setting(m, app.cfg.unlatch_silence_ms, app.cfg.threshold_db_x10);
+                    if let Ok(mut app) = cell.try_borrow_mut() {
+                        app.apply_patch(ControlPatch::Mode(m));
+                    }
                 }
                 HitTarget::Unlatch(ms) => {
-                    app.apply_setting(app.cfg.mode, ms, app.cfg.threshold_db_x10);
+                    if let Ok(mut app) = cell.try_borrow_mut() {
+                        app.apply_patch(ControlPatch::UnlatchMs(ms));
+                    }
                 }
                 HitTarget::None => {}
             }
@@ -647,30 +840,52 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let mut ps: PAINTSTRUCT = core::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
             if !hdc.is_null() {
-                let scale = window_scale(hwnd);
-                let palette = UiPalette::for_dark(app.is_dark);
-                paint_popup(
-                    hwnd,
-                    hdc,
-                    scale,
-                    &palette,
-                    app.lang,
-                    &mut app.fonts,
-                    &app.snap,
-                    app.live,
-                    app.shm.is_some(),
-                    &app.display_in_peak,
-                    &app.display_out_peak,
-                    &app.display_in_rms,
-                    &app.display_out_rms,
-                    app.hover,
-                );
+                if let Ok(mut app) = cell.try_borrow_mut() {
+                    let scale = window_scale(hwnd);
+                    let palette = UiPalette::for_dark(app.is_dark);
+                    let AppState {
+                        lang,
+                        fonts,
+                        snap,
+                        live,
+                        shm,
+                        display_in_peak,
+                        display_out_peak,
+                        display_in_rms,
+                        display_out_rms,
+                        hover,
+                        ..
+                    } = &mut *app;
+                    paint_popup(
+                        hwnd,
+                        hdc,
+                        scale,
+                        &palette,
+                        *lang,
+                        fonts,
+                        snap,
+                        *live,
+                        shm.is_some(),
+                        display_in_peak,
+                        display_out_peak,
+                        display_in_rms,
+                        display_out_rms,
+                        *hover,
+                    );
+                }
             }
             EndPaint(hwnd, &ps);
             0
         }
-        WM_CLOSE | WM_ENDSESSION => {
+        WM_CLOSE => {
             DestroyWindow(hwnd);
+            0
+        }
+        WM_ENDSESSION => {
+            // Only tear down when Windows confirms the session is actually ending (wParam == TRUE)
+            if wp != 0 {
+                DestroyWindow(hwnd);
+            }
             0
         }
         WM_DESTROY => {
@@ -756,10 +971,10 @@ fn main() {
         let taskbar_msg_w = to_wide_null("TaskbarCreated");
         let msg_taskbar_created = RegisterWindowMessageW(taskbar_msg_w.as_ptr());
 
-        let app = Box::new(AppState::new(hwnd, msg_taskbar_created));
+        let app = Box::new(RefCell::new(AppState::new(hwnd, msg_taskbar_created)));
         let app_ptr = Box::into_raw(app);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, app_ptr as isize);
-        (*app_ptr).set_timer_mode(false);
+        (*app_ptr).borrow().set_timer_mode(false);
 
         let mut msg: MSG = core::mem::zeroed();
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
@@ -772,5 +987,152 @@ fn main() {
         if !hmutex.is_null() {
             CloseHandle(hmutex);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{self, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::PathBuf;
+    use xfi_shared_ipc::shm::ShmHost;
+
+    const SAVED: PersistedConfig = PersistedConfig {
+        mode: ControlMode::Auto,
+        unlatch_silence_ms: 7000,
+        threshold_db_x10: -840,
+    };
+    const TO_BYPASS: ControlPatch = ControlPatch::Mode(ControlMode::Bypass);
+
+    fn saved_ini(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ja_xfi_tray_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("config.ini");
+        SAVED.save_to_path(&path).unwrap();
+        path
+    }
+
+    fn live_control(tag: &str, cfg: &PersistedConfig) -> ShmHost {
+        let name = format!("Local\\JA_XFi_Tray_{tag}_{}", std::process::id());
+        ShmHost::create_named_for_test(&name, cfg).unwrap()
+    }
+
+    /// Lets others read the file but not replace it, like a backup or editor.
+    fn block_saving(path: &Path) -> fs::File {
+        const FILE_SHARE_READ: u32 = 1;
+        OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_failed_save_leaves_audio_on_the_saved_setting() {
+        let path = saved_ini("locked");
+        let host = live_control("locked", &SAVED);
+        let before = host.state().load_control_raw();
+
+        let holder = block_saving(&path);
+        assert!(save_and_apply_patch(&path, Some(host.state()), TO_BYPASS).is_err());
+        assert_eq!(host.state().load_control_raw(), before);
+        drop(holder);
+
+        let wanted = PersistedConfig {
+            mode: ControlMode::Bypass,
+            ..SAVED
+        };
+        let saved = save_and_apply_patch(&path, Some(host.state()), TO_BYPASS).unwrap();
+        assert_eq!(saved, wanted);
+        assert_eq!(control_to_config(host.state().load_control()), wanted);
+        assert_eq!(PersistedConfig::load_from_path(&path).unwrap(), wanted);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn each_patch_changes_one_field_of_the_live_control() {
+        let path = saved_ini("fields");
+        let live = PersistedConfig {
+            mode: ControlMode::Force51ToSide,
+            ..SAVED
+        };
+        let host = live_control("fields", &live);
+        for (patch, wanted) in [
+            (
+                ControlPatch::UnlatchMs(1500),
+                PersistedConfig {
+                    unlatch_silence_ms: 1500,
+                    ..live
+                },
+            ),
+            (
+                ControlPatch::ThresholdDbX10(-600),
+                PersistedConfig {
+                    unlatch_silence_ms: 1500,
+                    threshold_db_x10: -600,
+                    ..live
+                },
+            ),
+        ] {
+            save_and_apply_patch(&path, Some(host.state()), patch).unwrap();
+            assert_eq!(control_to_config(host.state().load_control()), wanted);
+            assert_eq!(PersistedConfig::load_from_path(&path).unwrap(), wanted);
+        }
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_change_goes_to_the_global_mapping_as_soon_as_it_exists() {
+        let path = saved_ini("upgrade");
+        let local = live_control("upgrade_local", &SAVED);
+        let global = live_control("upgrade_global", &SAVED);
+        let open = |tag: &str| {
+            let name = format!("Local\\JA_XFi_Tray_{tag}_{}", std::process::id());
+            ShmClient::open_named_for_test(&name)
+        };
+        let client = open("upgrade_local").unwrap();
+        assert!(better_mapping(Some(&client), || None).is_none());
+
+        let upgraded = better_mapping(Some(&client), || open("upgrade_global")).unwrap();
+        save_and_apply_patch(&path, Some(upgraded.state()), TO_BYPASS).unwrap();
+        assert_eq!(global.state().load_control().mode, ControlMode::Bypass);
+        assert_eq!(local.state().load_control().mode, SAVED.mode);
+        assert!(better_mapping(None, || open("upgrade_global")).is_some());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_change_is_shown_even_if_the_plugin_died_inside_a_block() {
+        let host = live_control("died_in_block", &SAVED);
+        host.state().begin_telemetry_block().finish();
+        assert!(is_worth_showing(&host.state().read_snapshot(), true));
+
+        let _ = host.state().begin_telemetry_block();
+        host.state().apply_control(ControlMode::Bypass, 2500, -720);
+        let snap = host.state().read_snapshot();
+        assert!(!is_worth_showing(&snap, true));
+        assert!(is_worth_showing(&snap, false));
+        assert_eq!(snap.mode, ControlMode::Bypass);
+    }
+
+    #[test]
+    fn without_the_plugin_an_unreadable_file_is_not_replaced() {
+        let path = saved_ini("unreadable");
+        let damaged = b"m\0o\0d\0e\0=\x003\0";
+        fs::write(&path, damaged).unwrap();
+        assert!(save_and_apply_patch(&path, None, TO_BYPASS).is_err());
+        assert_eq!(fs::read(&path).unwrap(), damaged);
+
+        fs::remove_file(&path).unwrap();
+        let created = save_and_apply_patch(&path, None, TO_BYPASS).unwrap();
+        assert_eq!(
+            created,
+            PersistedConfig {
+                mode: ControlMode::Bypass,
+                ..PersistedConfig::default()
+            }
+        );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

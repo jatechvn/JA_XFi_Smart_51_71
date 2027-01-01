@@ -1,5 +1,5 @@
 Project : JA_XFi_Smart_51_71
-Version : 1.1.0
+Version : 1.2.2
 Platform: Windows 10/11 x64
 Stack   : Rust (Workspace: xfi_shared_ipc, xfi_smart_51_71, xfi_smart_tray)
 Author  : JA-Tech (jatechvn)

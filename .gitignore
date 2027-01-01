@@ -1,5 +1,7 @@
 /target/
 /dist/
+# Test packages that must not be mistaken for a release
+/dist-rc/
 *.bak
 # Bundled third-party installer kept locally for offline All-in-One packaging
 /vendor/EqualizerAPO-x64-1.4.2.exe

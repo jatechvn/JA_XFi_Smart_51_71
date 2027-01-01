@@ -22,7 +22,7 @@ pub fn blend_opaque(bg: u32, fg: u32, alpha: f32) -> u32 {
     )
 }
 
-/// Solid / Rust-PP palette tokens from `ja-ui-design-system`.
+/// Solid / Rust-PP palette tokens from `ja-ui-design-system` with WCAG-verified contrast.
 #[derive(Clone, Copy, Debug)]
 pub struct UiPalette {
     pub is_dark: bool,
@@ -32,6 +32,8 @@ pub struct UiPalette {
     pub sub_card_bg: u32,
     pub card_hover_bg: u32,
     pub meter_track: u32,
+    pub meter_in_fill: u32,
+    pub meter_out_fill: u32,
     pub border_default: u32,
     pub text_primary: u32,
     pub text_secondary: u32,
@@ -39,6 +41,9 @@ pub struct UiPalette {
     pub primary: u32,
     pub cyan: u32,
     pub emerald: u32,
+    pub emerald_badge_text: u32,
+    pub auto_btn_fill: u32,
+    pub peak_tick: u32,
     pub amber: u32,
     pub rose: u32,
     pub purple: u32,
@@ -57,6 +62,8 @@ impl UiPalette {
             sub_card_bg: rgb(0x0F, 0x17, 0x2A),
             card_hover_bg: rgb(0x1E, 0x29, 0x3B),
             meter_track: rgb(0x0A, 0x0F, 0x1C),
+            meter_in_fill: rgb(0x02, 0x84, 0xC7), // >= 4.10:1 vs white peak tick
+            meter_out_fill: rgb(0x05, 0x96, 0x69), // >= 3.77:1 vs white peak tick
             border_default: rgb(0x26, 0x35, 0x4D),
             text_primary: rgb(0xF8, 0xFA, 0xFC),
             text_secondary: rgb(0xCB, 0xD5, 0xE1),
@@ -64,10 +71,13 @@ impl UiPalette {
             primary: rgb(0x00, 0x66, 0xFF),
             cyan: rgb(0x38, 0xBD, 0xF8),
             emerald: rgb(0x34, 0xD3, 0x99),
+            emerald_badge_text: rgb(0x6E, 0xE7, 0xB7),
+            auto_btn_fill: rgb(0x34, 0xD3, 0x99),
+            peak_tick: rgb(0xFF, 0xFF, 0xFF),
             amber: rgb(0xFB, 0xBF, 0x24),
             rose: rgb(0xFB, 0x71, 0x85),
             purple: rgb(0xC0, 0x84, 0xFC),
-            idle_neutral: rgb(0x64, 0x74, 0x8B),
+            idle_neutral: rgb(0x94, 0xA3, 0xB8),
             pill_alpha: 0.16,
             pill_border_alpha: 0.42,
         }
@@ -82,17 +92,22 @@ impl UiPalette {
             sub_card_bg: rgb(0xF8, 0xFA, 0xFC),
             card_hover_bg: rgb(0xE2, 0xE8, 0xF0),
             meter_track: rgb(0xE2, 0xE8, 0xF0),
+            meter_in_fill: rgb(0x02, 0x84, 0xC7), // >= 4.18:1 vs dark peak tick
+            meter_out_fill: rgb(0x05, 0x96, 0x69), // >= 4.55:1 vs dark peak tick
             border_default: rgb(0xCB, 0xD5, 0xE1),
             text_primary: rgb(0x0F, 0x17, 0x2A),
             text_secondary: rgb(0x33, 0x41, 0x55),
-            text_muted: rgb(0x64, 0x74, 0x8B),
+            text_muted: rgb(0x47, 0x55, 0x69),
             primary: rgb(0x00, 0x66, 0xFF),
             cyan: rgb(0x02, 0x84, 0xC7),
             emerald: rgb(0x05, 0x96, 0x69),
+            emerald_badge_text: rgb(0x06, 0x5F, 0x46),
+            auto_btn_fill: rgb(0x04, 0x78, 0x57), // >= 5.48:1 with white text
+            peak_tick: rgb(0x0F, 0x17, 0x2A),     // high contrast on both filled bar & track
             amber: rgb(0xB4, 0x53, 0x09),
-            rose: rgb(0xE1, 0x1D, 0x48),
-            purple: rgb(0x7C, 0x3A, 0xED),
-            idle_neutral: rgb(0x64, 0x74, 0x8B),
+            rose: rgb(0xBE, 0x12, 0x3C),
+            purple: rgb(0x6D, 0x28, 0xD9),
+            idle_neutral: rgb(0x47, 0x55, 0x69),
             pill_alpha: 0.10,
             pill_border_alpha: 0.35,
         }
@@ -108,7 +123,7 @@ impl UiPalette {
 
     pub fn mode_accent(&self, mode: ControlMode) -> u32 {
         match mode {
-            ControlMode::Auto => self.emerald,
+            ControlMode::Auto => self.auto_btn_fill,
             ControlMode::Force71Native => self.purple,
             ControlMode::Force51ToSide => self.amber,
             ControlMode::Bypass => self.rose,
@@ -125,7 +140,7 @@ impl UiPalette {
         match state {
             ActiveState::Idle => self.idle_neutral,
             ActiveState::Stereo20 => self.primary,
-            ActiveState::Auto51Redirect => self.emerald,
+            ActiveState::Auto51Redirect => self.emerald_badge_text,
             ActiveState::Auto71Latched => self.cyan,
             ActiveState::Force71 => self.purple,
             ActiveState::Force51ToSide => self.amber,
@@ -141,8 +156,10 @@ impl UiPalette {
         blend_opaque(bg, accent, self.pill_border_alpha)
     }
 
-    pub fn active_button_text(&self, accent: u32) -> u32 {
-        if self.is_dark && (accent == self.amber || accent == self.cyan || accent == self.emerald) {
+    /// Chooses WCAG-compliant button text color for active mode buttons.
+    /// Dark theme uses dark ink (`#0B1120`) on bright pastel accents (emerald, cyan, amber, purple, rose).
+    pub fn active_button_text(&self, _accent: u32) -> u32 {
+        if self.is_dark {
             rgb(0x0B, 0x11, 0x20)
         } else {
             rgb(0xFF, 0xFF, 0xFF)
@@ -195,6 +212,44 @@ mod tests {
                 assert!(
                     c_sec >= 4.5,
                     "{name}/{bg_name} text_secondary contrast {c_sec:.2} < 4.5"
+                );
+            }
+
+            // Active mode buttons (all 4 modes) must be >= 4.5:1
+            for mode in [
+                ControlMode::Auto,
+                ControlMode::Force71Native,
+                ControlMode::Force51ToSide,
+                ControlMode::Bypass,
+            ] {
+                let bg = p.mode_accent(mode);
+                let fg = p.active_button_text(bg);
+                let c = contrast_ratio(fg, bg);
+                assert!(
+                    c >= 4.5,
+                    "{name} active button {mode:?} contrast {c:.2} < 4.5"
+                );
+            }
+
+            // Redirect badge (RL->SL / RR->SR) text on actual tinted row/tag bg must be >= 4.5:1
+            let row_bg = p.pill_bg(p.card_bg, p.emerald);
+            let tag_bg = p.pill_bg(row_bg, p.emerald);
+            let badge_c = contrast_ratio(p.emerald_badge_text, tag_bg);
+            assert!(
+                badge_c >= 4.5,
+                "{name} redirect badge contrast {badge_c:.2} < 4.5"
+            );
+
+            // Peak tick must be clearly visible on empty track AND on filled meter bars (UI graphics >= 3.0:1)
+            for (bar_name, bar_bg) in [
+                ("track", p.meter_track),
+                ("meter_in_fill", p.meter_in_fill),
+                ("meter_out_fill", p.meter_out_fill),
+            ] {
+                let tick_c = contrast_ratio(p.peak_tick, bar_bg);
+                assert!(
+                    tick_c >= 3.0,
+                    "{name} peak_tick on {bar_name} contrast {tick_c:.2} < 3.0"
                 );
             }
         }

@@ -7,13 +7,13 @@ use windows_sys::Win32::Graphics::Gdi::{
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NOSOUND, NIIF_WARNING,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    PostMessageW, SetForegroundWindow, TrackPopupMenuEx, HICON, ICONINFO, MF_CHECKED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MFT_RADIOCHECK, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    PostMessageW, SetForegroundWindow, TrackPopupMenuEx, HICON, ICONINFO, MFT_RADIOCHECK,
+    MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
     TPM_RIGHTBUTTON, WM_NULL,
 };
 use xfi_shared_ipc::{ActiveState, ControlMode};
@@ -81,7 +81,7 @@ impl IconKind {
         }
     }
 
-    fn colors(self) -> ((u8, u8, u8), (u8, u8, u8), &'static [u8; 7]) {
+    fn colors(self) -> IconStyle {
         match self {
             Self::Idle => ((100, 116, 139), (248, 250, 252), &GLYPH_A),
             Self::Stereo20 => ((0, 102, 255), (255, 255, 255), &GLYPH_2),
@@ -94,11 +94,23 @@ impl IconKind {
     }
 }
 
-const GLYPH_2: [u8; 7] = [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111];
-const GLYPH_5: [u8; 7] = [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110];
-const GLYPH_7: [u8; 7] = [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000];
-const GLYPH_A: [u8; 7] = [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001];
-const GLYPH_B: [u8; 7] = [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110];
+type IconStyle = ((u8, u8, u8), (u8, u8, u8), &'static [u8; 7]);
+
+const GLYPH_2: [u8; 7] = [
+    0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
+];
+const GLYPH_5: [u8; 7] = [
+    0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+];
+const GLYPH_7: [u8; 7] = [
+    0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+];
+const GLYPH_A: [u8; 7] = [
+    0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+];
+const GLYPH_B: [u8; 7] = [
+    0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
+];
 
 fn to_wide_null(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
@@ -106,11 +118,12 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     v
 }
 
-fn copy_tip(dst: &mut [u16; 128], text: &str) {
+/// Copies as much of `text` as fits, always leaving a terminating NUL.
+fn copy_truncated<const N: usize>(dst: &mut [u16; N], text: &str) {
     dst.fill(0);
-    let encoded: Vec<u16> = text.encode_utf16().collect();
-    let n = encoded.len().min(127);
-    dst[..n].copy_from_slice(&encoded[..n]);
+    for (slot, unit) in dst[..N - 1].iter_mut().zip(text.encode_utf16()) {
+        *slot = unit;
+    }
 }
 
 /// Renders a crisp anti-aliased 32x32 ARGB badge icon purely in memory (no .ico asset needed).
@@ -129,7 +142,11 @@ fn create_badge_icon(kind: IconKind, taskbar_is_light: bool) -> HICON {
 
         let mut bits_ptr: *mut core::ffi::c_void = ptr::null_mut();
         let hdc = CreateCompatibleDC(ptr::null_mut());
-        let hbm_color = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &mut bits_ptr, ptr::null_mut(), 0);
+        if hdc.is_null() {
+            return ptr::null_mut();
+        }
+        let hbm_color =
+            CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &mut bits_ptr, ptr::null_mut(), 0);
         if hbm_color.is_null() || bits_ptr.is_null() {
             if !hbm_color.is_null() {
                 DeleteObject(hbm_color);
@@ -156,7 +173,11 @@ fn create_badge_icon(kind: IconKind, taskbar_is_light: bool) -> HICON {
 
                 // Contrast ring tuned for light vs dark Windows taskbar
                 let rim_factor = if dist > radius - 1.5 {
-                    if taskbar_is_light { 0.72 } else { 1.15 }
+                    if taskbar_is_light {
+                        0.72
+                    } else {
+                        1.15
+                    }
                 } else {
                     1.0
                 };
@@ -167,10 +188,8 @@ fn create_badge_icon(kind: IconKind, taskbar_is_light: bool) -> HICON {
 
                 let gx = (x - 11) / 2;
                 let gy = (y - 9) / 2;
-                if x >= 11
-                    && x < 21
-                    && y >= 9
-                    && y < 23
+                if (11..21).contains(&x)
+                    && (9..23).contains(&y)
                     && (glyph[gy as usize] & (1 << (4 - gx))) != 0
                 {
                     r = fr as f32;
@@ -188,6 +207,11 @@ fn create_badge_icon(kind: IconKind, taskbar_is_light: bool) -> HICON {
 
         let mask_bytes = [0u8; (SIZE * SIZE / 8) as usize];
         let hbm_mask = CreateBitmap(SIZE, SIZE, 1, 1, mask_bytes.as_ptr() as *const _);
+        if hbm_mask.is_null() {
+            DeleteObject(hbm_color);
+            DeleteDC(hdc);
+            return ptr::null_mut();
+        }
 
         let icon_info = ICONINFO {
             fIcon: 1,
@@ -254,16 +278,39 @@ impl TrayIcon {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAYICON;
         nid.hIcon = self.current_icon;
-        copy_tip(&mut nid.szTip, &self.current_tip);
+        copy_truncated(&mut nid.szTip, &self.current_tip);
 
         unsafe {
             let msg = if self.added { NIM_MODIFY } else { NIM_ADD };
-            if Shell_NotifyIconW(msg, &nid) != 0 {
+            let mut ok = Shell_NotifyIconW(msg, &nid) != 0;
+            if !ok && msg == NIM_MODIFY {
+                // Taskbar may have silently dropped the icon; retry with NIM_ADD
+                ok = Shell_NotifyIconW(NIM_ADD, &nid) != 0;
+            }
+            if ok {
                 self.added = true;
             }
             if !old_icon.is_null() {
                 DestroyIcon(old_icon);
             }
+        }
+    }
+}
+
+impl TrayIcon {
+    /// Shows a Windows notification. It is silent because Do Not Disturb can hide
+    /// it; the caller beeps so that the user notices either way.
+    pub fn show_warning(&self, title: &str, body: &str) {
+        let mut nid: NOTIFYICONDATAW = unsafe { core::mem::zeroed() };
+        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = self.hwnd;
+        nid.uID = TRAY_ICON_ID;
+        nid.uFlags = NIF_INFO;
+        nid.dwInfoFlags = NIIF_WARNING | NIIF_NOSOUND;
+        copy_truncated(&mut nid.szInfoTitle, title);
+        copy_truncated(&mut nid.szInfo, body);
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 }
@@ -304,12 +351,18 @@ pub fn show_context_menu(
         }
 
         let add_radio = |m, id, text: &str, checked: bool| {
-            let flags = MF_STRING | MFT_RADIOCHECK | if checked { MF_CHECKED } else { MF_UNCHECKED };
+            let flags =
+                MF_STRING | MFT_RADIOCHECK | if checked { MF_CHECKED } else { MF_UNCHECKED };
             let w = to_wide_null(text);
             AppendMenuW(m, flags, id, w.as_ptr());
         };
 
-        add_radio(menu, IDM_MODE_AUTO, strs.mode_menu(ControlMode::Auto), mode == ControlMode::Auto);
+        add_radio(
+            menu,
+            IDM_MODE_AUTO,
+            strs.mode_menu(ControlMode::Auto),
+            mode == ControlMode::Auto,
+        );
         add_radio(
             menu,
             IDM_MODE_FORCE_71,
@@ -338,37 +391,85 @@ pub fn show_context_menu(
             add_radio(sub_unlatch, IDM_UNLATCH_2500, &lbl_25, unlatch_ms == 2500);
             add_radio(sub_unlatch, IDM_UNLATCH_5000, "5.0s", unlatch_ms == 5000);
             let title = to_wide_null(strs.menu_unlatch);
-            AppendMenuW(menu, MF_POPUP, sub_unlatch as usize, title.as_ptr());
+            if AppendMenuW(menu, MF_POPUP, sub_unlatch as usize, title.as_ptr()) == 0 {
+                DestroyMenu(sub_unlatch);
+            }
         }
 
         let sub_thresh = CreatePopupMenu();
         if !sub_thresh.is_null() {
-            add_radio(sub_thresh, IDM_THRESH_60, strs.menu_thresh_60, threshold_db_x10 == -600);
-            add_radio(sub_thresh, IDM_THRESH_72, strs.menu_thresh_72, threshold_db_x10 == -720);
-            add_radio(sub_thresh, IDM_THRESH_84, strs.menu_thresh_84, threshold_db_x10 == -840);
+            add_radio(
+                sub_thresh,
+                IDM_THRESH_60,
+                strs.menu_thresh_60,
+                threshold_db_x10 == -600,
+            );
+            add_radio(
+                sub_thresh,
+                IDM_THRESH_72,
+                strs.menu_thresh_72,
+                threshold_db_x10 == -720,
+            );
+            add_radio(
+                sub_thresh,
+                IDM_THRESH_84,
+                strs.menu_thresh_84,
+                threshold_db_x10 == -840,
+            );
             let title = to_wide_null(strs.menu_thresh);
-            AppendMenuW(menu, MF_POPUP, sub_thresh as usize, title.as_ptr());
+            if AppendMenuW(menu, MF_POPUP, sub_thresh as usize, title.as_ptr()) == 0 {
+                DestroyMenu(sub_thresh);
+            }
         }
 
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
 
         let sub_theme = CreatePopupMenu();
         if !sub_theme.is_null() {
-            add_radio(sub_theme, IDM_THEME_AUTO, strs.menu_theme_auto, theme_pref == ThemePref::Auto);
-            add_radio(sub_theme, IDM_THEME_DARK, strs.menu_theme_dark, theme_pref == ThemePref::Dark);
-            add_radio(sub_theme, IDM_THEME_LIGHT, strs.menu_theme_light, theme_pref == ThemePref::Light);
+            add_radio(
+                sub_theme,
+                IDM_THEME_AUTO,
+                strs.menu_theme_auto,
+                theme_pref == ThemePref::Auto,
+            );
+            add_radio(
+                sub_theme,
+                IDM_THEME_DARK,
+                strs.menu_theme_dark,
+                theme_pref == ThemePref::Dark,
+            );
+            add_radio(
+                sub_theme,
+                IDM_THEME_LIGHT,
+                strs.menu_theme_light,
+                theme_pref == ThemePref::Light,
+            );
             let title = to_wide_null(strs.menu_theme);
-            AppendMenuW(menu, MF_POPUP, sub_theme as usize, title.as_ptr());
+            if AppendMenuW(menu, MF_POPUP, sub_theme as usize, title.as_ptr()) == 0 {
+                DestroyMenu(sub_theme);
+            }
         }
 
         let sub_lang = CreatePopupMenu();
         if !sub_lang.is_null() {
-            add_radio(sub_lang, IDM_LANG_AUTO, strs.menu_lang_auto, lang_pref == LangPref::Auto);
+            add_radio(
+                sub_lang,
+                IDM_LANG_AUTO,
+                strs.menu_lang_auto,
+                lang_pref == LangPref::Auto,
+            );
             add_radio(sub_lang, IDM_LANG_EN, "English", lang_pref == LangPref::En);
-            add_radio(sub_lang, IDM_LANG_VI, "Tiếng Việt", lang_pref == LangPref::Vi);
+            add_radio(
+                sub_lang,
+                IDM_LANG_VI,
+                "Tiếng Việt",
+                lang_pref == LangPref::Vi,
+            );
             add_radio(sub_lang, IDM_LANG_ZH, "简体中文", lang_pref == LangPref::Zh);
             let title = to_wide_null(strs.menu_lang);
-            AppendMenuW(menu, MF_POPUP, sub_lang as usize, title.as_ptr());
+            if AppendMenuW(menu, MF_POPUP, sub_lang as usize, title.as_ptr()) == 0 {
+                DestroyMenu(sub_lang);
+            }
         }
 
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
@@ -376,7 +477,12 @@ pub fn show_context_menu(
         let show_txt = to_wide_null(strs.menu_show_popup);
         AppendMenuW(menu, MF_STRING, IDM_SHOW_POPUP, show_txt.as_ptr());
 
-        let auto_flags = MF_STRING | if autostart::is_enabled() { MF_CHECKED } else { MF_UNCHECKED };
+        let auto_flags = MF_STRING
+            | if autostart::is_enabled() {
+                MF_CHECKED
+            } else {
+                MF_UNCHECKED
+            };
         let auto_txt = to_wide_null(strs.menu_autostart);
         AppendMenuW(menu, auto_flags, IDM_AUTOSTART, auto_txt.as_ptr());
 

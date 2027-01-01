@@ -85,11 +85,14 @@ pub struct Strings {
     pub menu_show_popup: &'static str,
     pub menu_autostart: &'static str,
     pub menu_exit: &'static str,
+    pub mix_prefix: &'static str,
     pub mix_unlatch_in: &'static str,
     pub mix_redirect_full: &'static str,
     pub mix_native_zero: &'static str,
     pub mix_fading: &'static str,
     pub unlatch_label: &'static str,
+    pub save_failed_title: &'static str,
+    pub save_failed_body: &'static str,
 }
 
 impl Strings {
@@ -171,11 +174,15 @@ const STR_EN: Strings = Strings {
     menu_show_popup: "Open 8-channel monitor",
     menu_autostart: "Start with Windows",
     menu_exit: "Exit Tray (keep audio plugin)",
+    mix_prefix: "Redirect Mix",
     mix_unlatch_in: "Unlatch in",
     mix_redirect_full: "Redirect Mix: 100% (5.1 RL/RR → SL/SR)",
     mix_native_zero: "Redirect Mix: 0% (7.1 Native / Bypass)",
     mix_fading: "Crossfading",
     unlatch_label: "Unlatch 7.1 timeout:",
+    save_failed_title: "Setting not changed",
+    save_failed_body:
+        "config.ini could not be read or saved. Close any program using it, then try again.",
 };
 
 const STR_VI: Strings = Strings {
@@ -219,11 +226,15 @@ const STR_VI: Strings = Strings {
     menu_show_popup: "Mở bảng theo dõi 8 kênh",
     menu_autostart: "Khởi động cùng Windows",
     menu_exit: "Thoát Tray (giữ plugin âm thanh)",
+    mix_prefix: "Tỷ lệ chuyển hướng",
     mix_unlatch_in: "Nhả chốt sau",
-    mix_redirect_full: "Redirect Mix: 100% (5.1 RL/RR → SL/SR)",
-    mix_native_zero: "Redirect Mix: 0% (7.1 Native / Bypass)",
+    mix_redirect_full: "Tỷ lệ chuyển hướng: 100% (5.1 RL/RR → SL/SR)",
+    mix_native_zero: "Tỷ lệ chuyển hướng: 0% (7.1 Native / Bypass)",
     mix_fading: "Đang chuyển mượt",
     unlatch_label: "Nhả chốt 7.1 (im lặng):",
+    save_failed_title: "Chưa đổi được thiết lập",
+    save_failed_body:
+        "Không đọc hoặc lưu được config.ini. Hãy đóng chương trình đang dùng file này rồi thử lại.",
 };
 
 const STR_ZH: Strings = Strings {
@@ -267,11 +278,14 @@ const STR_ZH: Strings = Strings {
     menu_show_popup: "打开 8 声道监视器",
     menu_autostart: "开机自动启动",
     menu_exit: "退出托盘 (保留音频插件)",
+    mix_prefix: "重定向混合",
     mix_unlatch_in: "解锁倒计时",
     mix_redirect_full: "重定向混合: 100% (5.1 RL/RR → SL/SR)",
     mix_native_zero: "重定向混合: 0% (7.1 原生 / 直通)",
     mix_fading: "平滑切换中",
     unlatch_label: "7.1 静音解锁:",
+    save_failed_title: "设置未更改",
+    save_failed_body: "无法读取或保存 config.ini。请关闭正在使用该文件的程序，然后重试。",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {
@@ -337,11 +351,14 @@ mod tests {
                 s.menu_show_popup,
                 s.menu_autostart,
                 s.menu_exit,
+                s.mix_prefix,
                 s.mix_unlatch_in,
                 s.mix_redirect_full,
                 s.mix_native_zero,
                 s.mix_fading,
                 s.unlatch_label,
+                s.save_failed_title,
+                s.save_failed_body,
             ];
             for item in all {
                 assert!(!item.is_empty(), "empty string in {lang:?}");

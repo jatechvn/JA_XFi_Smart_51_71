@@ -1,5 +1,51 @@
 # Changelog
 
+## [v1.2.2] - Bản thử, chưa phát hành
+
+### 🛠️ Cài đặt và gỡ cài đặt
+- **Cấu hình Equalizer APO:** trình cài không còn thay filter của bạn trong `config.txt`. Nó chỉ thêm một khối có đánh dấu, và khi gỡ chỉ xóa phần do nó ghi. Nếu file còn nguyên mẫu mặc định của Equalizer APO, các dòng mẫu được cất trong khối đó và trả lại khi gỡ. Hỗ trợ file UTF-8, UTF-16 có BOM và ANSI.
+- **Filter bị bản cũ ghi đè:** trình cài báo filter đang nằm trong `config.txt.orig`. Khi gỡ, filter được trả lại nếu `config.txt` chưa bị sửa.
+- **Dòng `Device:`/`Stage:` có sẵn:** plugin vẫn được nạp khi `config.txt` kết thúc bằng phạm vi của thiết bị khác, ví dụ `Device: Headphones`.
+- **Registry:** nếu bước hook lỗi, giá trị và quyền của endpoint trở về như trước khi cài. Nếu bị ngắt giữa chừng, chạy lại trình cài hoặc trình gỡ sẽ xử lý phần dở dang. Bản sao lưu đã dùng được cất đi, nên không bị áp lên driver mới hơn.
+- **Hook tạo bằng DeviceSelector:** hiệu ứng gốc của driver được giữ lại; gỡ xong endpoint trở về đúng hook đó. Hook không do trình cài tạo thì được giữ nguyên kèm cảnh báo.
+- **Thứ tự cài:** endpoint được hook ở bước cuối, nên lỗi ở các bước trước không ảnh hưởng đến âm thanh.
+- **Audiosrv:** được khởi động lại cả khi một bước bị lỗi; nếu không chạy lại được, script báo lỗi thay vì báo hoàn tất.
+- **Báo lỗi:** cửa sổ gốc hiện nguyên nhân, cảnh báo và đường dẫn log trong `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
+- **Hai bước tách biệt:** bước hệ thống chạy qua UAC, còn autostart và Tray được thiết lập trong phiên của bạn. Máy tắt UAC cũng cài được.
+- **Gỡ kèm tùy chọn:** `Uninstall_AllInOne.cmd` nhận `-AlsoUninstallEqualizerAPO` và `-RemoveConfig`.
+
+### 🔊 Plugin
+- **Nhận diện 7.1:** DC, nhiễu nhỏ hoặc một bước nhảy ở SL/SR không còn làm phim 5.1 bị chuyển nhầm sang 7.1.
+- **Mẫu NaN/Inf:** không còn làm chế độ Auto ngừng nhận 7.1 hoặc làm kẹt đồng hồ mức.
+- **Trộn Rear vào Side:** không còn bước nhảy khi Side vượt ±1.0.
+- **Thông tin file:** DLL có số phiên bản trong Properties.
+
+### 🖥️ Tray và IPC
+- **Lưu cấu hình:** chế độ chỉ đổi sau khi `config.ini` đã lưu xong. Nếu không lưu được, Tray hiện lý do. Tray đọc được `config.ini` dạng UTF-16 có BOM và ANSI.
+- **Trạng thái plugin:** nếu tiến trình đang gửi trạng thái bị dừng, tiến trình còn lại tiếp quản. Tray hiện `×N` khi có nhiều tiến trình đang chạy.
+- **Đồng hồ mức:** không còn lẫn số liệu của hai khối âm thanh.
+
+### 📦 Đóng gói và kiểm thử
+- Trình đóng gói từ chối DLL hoặc Tray lệch số phiên bản. Đường dẫn có `[ ]` dùng được.
+- `test_e2e.ps1` so từng mẫu với đúng kênh nguồn, nên phát hiện được sai gain, đảo kênh, đảo pha và lệch mẫu.
+- Thêm `test_installer_logic.ps1`, `test_uninstall_restore.ps1` và test ABI cho plugin.
+- Thêm `scripts/vm_test/`: cài rồi gỡ gói trong máy ảo có endpoint X-Fi giả, so Registry, quyền, `config.txt` và file trước và sau. Bộ thử không chạy trên máy thật.
+
+### ⚠️ Khi nâng cấp
+- DLL và Tray dùng vùng nhớ chung v2, không tương thích với 1.2.1. Cài cả hai từ cùng một gói.
+- Tài khoản không có quyền ghi `config.ini` sẽ không đổi được chế độ từ Tray.
+- Âm trầm 16–40 Hz đứng một mình ở kênh Side được nhận là 7.1 sau khoảng 20–70 ms, thay vì 11–20 ms.
+
+### 🔍 Cần kiểm tra trước khi phát hành
+- UAC, quyền Registry và vòng đời `audiodg` trên Windows thật; `Benchmark.exe` và nghe thử 7.1 48 kHz trên X-Fi.
+- Lỗi đã biết: cài → driver cập nhật → tự hook lại bằng DeviceSelector → gỡ thì giá trị của driver cũ có thể bị ghi lại.
+
+## [v1.2.1] - 2027-01-01
+
+- **Tray:** cửa sổ popup mới, giao diện sáng/tối theo Windows, ba ngôn ngữ (Anh, Việt, Trung) và biểu tượng riêng.
+- **Plugin:** Auto bỏ qua tiếng click ngắn hơn 10 ms ở SL/SR, và rời chế độ 7.1 khi chỉ còn stereo trong 5 giây.
+- **Trình cài:** tạo shortcut trên Desktop và Start Menu.
+
 ## [v1.1.0] - 2027-01-01
 
 ### 🚀 Tính năng & Thành phần
