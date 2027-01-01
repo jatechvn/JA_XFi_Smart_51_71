@@ -243,6 +243,13 @@ unsafe impl Send for ShmClient {}
 unsafe impl Sync for ShmClient {}
 
 impl ShmClient {
+    pub fn try_open_global() -> Option<Self> {
+        unsafe {
+            let handle = open_mapping(SHM_NAME_GLOBAL, FILE_MAP_READ | FILE_MAP_WRITE);
+            Self::finish_open(handle, true)
+        }
+    }
+
     pub fn try_open() -> Option<Self> {
         unsafe {
             let mut handle = open_mapping(SHM_NAME_GLOBAL, FILE_MAP_READ | FILE_MAP_WRITE);

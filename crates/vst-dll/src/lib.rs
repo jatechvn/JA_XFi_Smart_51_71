@@ -31,9 +31,10 @@ const EFF_STOP_PROCESS: i32 = 72;
 
 // Routing parameters
 const FADE_SECS: f32 = 0.020;
+const SIDE_ATTACK_SECS: f32 = 0.010;
 const PEAK_RELEASE_SECS: f32 = 0.080;
 const DEFAULT_SAMPLE_RATE: f32 = DEFAULT_SAMPLE_RATE_HZ as f32;
-const PLUGIN_VERSION: i32 = 1100;
+const PLUGIN_VERSION: i32 = 1210;
 
 // Channel indices (Windows WAVEFORMATEXTENSIBLE / Equalizer APO order)
 const CH_L: usize = 0;
@@ -124,6 +125,10 @@ struct SmartRouterState {
     mode: ControlMode,
     silence_limit_samples: u64,
     silence_samples: u64,
+    stereo_unlatch_limit_samples: u64,
+    stereo_only_samples: u64,
+    side_attack_limit_samples: u32,
+    side_attack_samples: u32,
     fade_step: f32,
     redirect_mix: f32, // 1.0 = redirect RL/RR -> SL/SR, 0.0 = native 7.1 passthrough
     latched_71: bool,
@@ -142,6 +147,10 @@ impl SmartRouterState {
             mode: cfg.mode,
             silence_limit_samples: 0,
             silence_samples: 0,
+            stereo_unlatch_limit_samples: 0,
+            stereo_only_samples: 0,
+            side_attack_limit_samples: 1,
+            side_attack_samples: 0,
             fade_step: 1.0,
             redirect_mix: if matches!(cfg.mode, ControlMode::Force71Native | ControlMode::Bypass) {
                 0.0
@@ -176,6 +185,10 @@ impl SmartRouterState {
     fn recompute_timings(&mut self) {
         self.silence_limit_samples =
             ((self.sample_rate as f64) * (self.unlatch_ms as f64) / 1000.0) as u64;
+        let stereo_ms = self.unlatch_ms.saturating_mul(2).max(5_000);
+        self.stereo_unlatch_limit_samples =
+            ((self.sample_rate as f64) * (stereo_ms as f64) / 1000.0) as u64;
+        self.side_attack_limit_samples = (self.sample_rate * SIDE_ATTACK_SECS).round().max(1.0) as u32;
         self.fade_step = 1.0 / (self.sample_rate * FADE_SECS).max(1.0);
     }
 
@@ -193,6 +206,8 @@ impl SmartRouterState {
     fn reset(&mut self) {
         self.latched_71 = false;
         self.silence_samples = 0;
+        self.stereo_only_samples = 0;
+        self.side_attack_samples = 0;
         self.redirect_mix = match self.mode {
             ControlMode::Force71Native | ControlMode::Bypass => 0.0,
             ControlMode::Auto | ControlMode::Force51ToSide => 1.0,
@@ -228,6 +243,8 @@ impl SmartRouterState {
             self.mode = new_mode;
             self.latched_71 = false;
             self.silence_samples = 0;
+            self.stereo_only_samples = 0;
+            self.side_attack_samples = 0;
         }
         self.unlatch_ms = new_unlatch_ms;
         self.threshold = new_thresh;
@@ -251,22 +268,47 @@ impl SmartRouterState {
             ControlMode::Auto => {
                 let side_active = sl.abs() > threshold || sr.abs() > threshold;
                 if side_active {
-                    self.latched_71 = true;
-                    self.silence_samples = 0;
-                } else if self.latched_71 {
-                    let other_active = l.abs() > threshold
-                        || r.abs() > threshold
-                        || c.abs() > threshold
+                    if !self.latched_71 {
+                        self.side_attack_samples = self.side_attack_samples.saturating_add(1);
+                        if self.side_attack_samples >= self.side_attack_limit_samples {
+                            self.latched_71 = true;
+                            self.silence_samples = 0;
+                            self.stereo_only_samples = 0;
+                        }
+                    } else {
+                        self.silence_samples = 0;
+                        self.stereo_only_samples = 0;
+                    }
+                } else if !self.latched_71 {
+                    self.side_attack_samples = self.side_attack_samples.saturating_sub(1);
+                } else {
+                    let multichannel_active = c.abs() > threshold
                         || lfe.abs() > threshold
                         || rl.abs() > threshold
                         || rr.abs() > threshold;
-                    if other_active {
+                    let front_lr_active = l.abs() > threshold || r.abs() > threshold;
+                    if multichannel_active {
                         self.silence_samples = 0;
-                    } else {
-                        self.silence_samples = self.silence_samples.saturating_add(1);
-                        if self.silence_samples >= self.silence_limit_samples {
+                        self.stereo_only_samples = 0;
+                    } else if front_lr_active {
+                        self.silence_samples = 0;
+                        self.stereo_only_samples = self.stereo_only_samples.saturating_add(1);
+                        if self.stereo_only_samples >= self.stereo_unlatch_limit_samples {
                             self.latched_71 = false;
                             self.silence_samples = 0;
+                            self.stereo_only_samples = 0;
+                            self.side_attack_samples = 0;
+                        }
+                    } else {
+                        self.silence_samples = self.silence_samples.saturating_add(1);
+                        self.stereo_only_samples = self.stereo_only_samples.saturating_add(1);
+                        if self.silence_samples >= self.silence_limit_samples
+                            || self.stereo_only_samples >= self.stereo_unlatch_limit_samples
+                        {
+                            self.latched_71 = false;
+                            self.silence_samples = 0;
+                            self.stereo_only_samples = 0;
+                            self.side_attack_samples = 0;
                         }
                     }
                 }
@@ -279,11 +321,15 @@ impl SmartRouterState {
             ControlMode::Force71Native | ControlMode::Bypass => {
                 self.latched_71 = false;
                 self.silence_samples = 0;
+                self.stereo_only_samples = 0;
+                self.side_attack_samples = 0;
                 0.0
             }
             ControlMode::Force51ToSide => {
                 self.latched_71 = false;
                 self.silence_samples = 0;
+                self.stereo_only_samples = 0;
+                self.side_attack_samples = 0;
                 1.0
             }
         };
@@ -374,9 +420,19 @@ impl SmartRouterState {
         };
 
         let unlatch_remaining_ms = if self.mode == ControlMode::Auto && self.latched_71 {
-            let rem_samples = self
-                .silence_limit_samples
-                .saturating_sub(self.silence_samples);
+            let rem_samples = if self.silence_samples > 0 {
+                self.silence_limit_samples
+                    .saturating_sub(self.silence_samples)
+                    .min(
+                        self.stereo_unlatch_limit_samples
+                            .saturating_sub(self.stereo_only_samples),
+                    )
+            } else if self.stereo_only_samples > 0 {
+                self.stereo_unlatch_limit_samples
+                    .saturating_sub(self.stereo_only_samples)
+            } else {
+                self.silence_limit_samples
+            };
             ((rem_samples as f64) * 1000.0 / (self.sample_rate as f64))
                 .ceil()
                 .max(0.0) as u32
@@ -736,7 +792,7 @@ mod tests {
     #[test]
     fn native_71_latch_holds_during_side_dropout() {
         let mut s = SmartRouterState::new_standalone(48_000.0);
-        run_block(&mut s, 100, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.2]);
+        run_block(&mut s, 600, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.2]);
         assert!(s.latched_71);
         let out = run_block(&mut s, 48_000 * 3, [0.0, 0.0, 0.1, 0.0, 0.4, -0.4, 0.0, 0.0]);
         assert!(s.latched_71);
@@ -857,12 +913,52 @@ mod tests {
         assert_eq!(s.unlatch_ms, 500);
         assert_eq!(s.silence_limit_samples, 24_000);
 
-        run_block(&mut s, 100, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.4]);
+        run_block(&mut s, 600, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.4]);
         assert!(s.latched_71);
         run_block(&mut s, 23_999, [0.0; 8]);
         assert!(s.latched_71);
         run_block(&mut s, 1, [0.0; 8]);
         assert!(!s.latched_71);
+    }
+
+    #[test]
+    fn short_side_glitch_does_not_false_latch() {
+        let mut s = SmartRouterState::new_standalone(48_000.0);
+        // 100-sample (~2 ms) click/glitch on SL/SR must not latch 7.1
+        run_block(&mut s, 100, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.4]);
+        assert!(!s.latched_71);
+        run_block(&mut s, 200, [0.0; 8]);
+        assert!(!s.latched_71);
+        assert_eq!(s.side_attack_samples, 0);
+    }
+
+    #[test]
+    fn sine_wave_on_side_latches_despite_zero_crossings() {
+        let mut s = SmartRouterState::new_standalone(48_000.0);
+        let two_pi = core::f32::consts::TAU;
+        // 440 Hz low-level sine (amp 0.01) for 20 ms (960 samples) crosses zero repeatedly
+        for i in 0..960 {
+            let v = 0.01 * (two_pi * 440.0 * (i as f32) / 48_000.0).sin();
+            s.step_sample(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, v, v);
+        }
+        assert!(s.latched_71);
+    }
+
+    #[test]
+    fn stereo_20_background_unlatches_71_after_stereo_timeout() {
+        let mut s = SmartRouterState::new_standalone(48_000.0);
+        // Latch 7.1
+        run_block(&mut s, 600, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.3]);
+        assert!(s.latched_71);
+        // 4.0 seconds of stereo 2.0 only -> still latched (timeout is 5.0s)
+        run_block(&mut s, 48_000 * 4, [0.25, -0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert!(s.latched_71);
+        // Additional 1.1 seconds (total 5.1s stereo only) -> unlatched!
+        run_block(&mut s, (48_000.0 * 1.1) as usize, [0.25, -0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert!(!s.latched_71);
+        // Legacy 5.1 back arrives -> redirects RL/RR to SL/SR again after 20 ms fade
+        let out = run_block(&mut s, 2_000, [0.0, 0.0, 0.0, 0.0, 0.5, -0.5, 0.0, 0.0]);
+        assert_eq!(out, [0.0, 0.0, 0.5, -0.5]);
     }
 
     #[test]

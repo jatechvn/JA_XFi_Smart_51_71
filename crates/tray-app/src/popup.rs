@@ -2,54 +2,78 @@ use core::mem::size_of;
 use core::ptr;
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
-use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+};
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, DeleteDC, DeleteObject,
-    GetTextExtentPoint32W, SelectObject, CLEARTYPE_QUALITY, DEFAULT_CHARSET, FF_DONTCARE,
-    FW_BOLD, FW_MEDIUM, FW_NORMAL, HDC, HFONT, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, SRCCOPY,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
+    DeleteDC, DeleteObject, Ellipse, LineTo, MoveToEx, SelectObject, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, FF_DONTCARE, FW_BOLD, FW_MEDIUM, FW_NORMAL, HDC, HFONT,
+    OUT_DEFAULT_PRECIS, PS_SOLID, SRCCOPY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, SetWindowPos, SystemParametersInfoW, HWND_TOPMOST, SPI_GETWORKAREA, SWP_SHOWWINDOW,
+    GetClientRect, SetWindowPos, SystemParametersInfoW, HWND_TOPMOST, SPI_GETWORKAREA,
+    SWP_SHOWWINDOW,
 };
-use xfi_shared_ipc::{ActiveState, ControlMode, TelemetrySnapshot, NUM_CHANNELS};
+use xfi_shared_ipc::{ControlMode, TelemetrySnapshot, NUM_CHANNELS};
 
-use crate::meter::{draw_channel_meters, draw_meter_strip, draw_text_line, fill_round_rect, rgb};
+use crate::i18n::{strings, Lang};
+use crate::meter::{
+    draw_channel_meters, draw_meter_strip, draw_text_centered, draw_text_line, fill_circle,
+    fill_round_rect,
+};
+use crate::theme::{rgb, UiPalette};
 
-pub const BASE_W: i32 = 408;
-pub const BASE_H: i32 = 440;
+pub const BASE_W: i32 = 420;
+pub const BASE_H: i32 = 468;
 const DWMWCP_ROUND: i32 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HitTarget {
     None,
+    ThemeBtn,
     CloseBtn,
     Mode(ControlMode),
     Unlatch(u32),
 }
 
 pub struct PopupLayout {
+    pub theme_btn: RECT,
     pub close_btn: RECT,
+    pub dock_rect: RECT,
     pub mode_btns: [(ControlMode, RECT); 4],
+    pub card_rect: RECT,
     pub unlatch_btns: [(u32, RECT); 3],
 }
 
 impl PopupLayout {
     pub fn compute(w: i32, h: i32, scale: f32) -> Self {
         let s = |v: i32| ((v as f32) * scale).round() as i32;
-        let pad = s(14);
+        let pad = s(12);
         let inner_w = w - pad * 2;
 
         let close_btn = RECT {
-            left: w - pad - s(26),
-            top: s(12),
+            left: w - pad - s(24),
+            top: s(13),
             right: w - pad,
-            bottom: s(38),
+            bottom: s(37),
+        };
+        let theme_btn = RECT {
+            left: close_btn.left - s(28),
+            top: s(13),
+            right: close_btn.left - s(4),
+            bottom: s(37),
         };
 
-        let mode_y = s(64);
-        let mode_h = s(29);
-        let gap = s(6);
-        let btn_w = (inner_w - gap * 3) / 4;
+        let dock_rect = RECT {
+            left: pad,
+            top: s(64),
+            right: pad + inner_w,
+            bottom: s(99),
+        };
+        let dock_pad = s(3);
+        let gap = s(4);
+        let btn_w = (inner_w - dock_pad * 2 - gap * 3) / 4;
         let modes = [
             ControlMode::Auto,
             ControlMode::Force71Native,
@@ -58,20 +82,31 @@ impl PopupLayout {
         ];
         let mut mode_btns = [(ControlMode::Auto, unsafe { core::mem::zeroed() }); 4];
         for (i, m) in modes.iter().enumerate() {
-            let lx = pad + (i as i32) * (btn_w + gap);
-            let rx = if i == 3 { pad + inner_w } else { lx + btn_w };
+            let lx = dock_rect.left + dock_pad + (i as i32) * (btn_w + gap);
+            let rx = if i == 3 {
+                dock_rect.right - dock_pad
+            } else {
+                lx + btn_w
+            };
             mode_btns[i] = (
                 *m,
                 RECT {
                     left: lx,
-                    top: mode_y,
+                    top: dock_rect.top + dock_pad,
                     right: rx,
-                    bottom: mode_y + mode_h,
+                    bottom: dock_rect.bottom - dock_pad,
                 },
             );
         }
 
-        let unlatch_y = h - s(38);
+        let card_rect = RECT {
+            left: pad,
+            top: s(109),
+            right: pad + inner_w,
+            bottom: h - s(88),
+        };
+
+        let unlatch_y = h - s(36);
         let unlatch_h = s(24);
         let ub_w = s(44);
         let ub_gap = s(5);
@@ -93,8 +128,11 @@ impl PopupLayout {
         }
 
         Self {
+            theme_btn,
             close_btn,
+            dock_rect,
             mode_btns,
+            card_rect,
             unlatch_btns,
         }
     }
@@ -102,6 +140,9 @@ impl PopupLayout {
     pub fn hit_test(&self, x: i32, y: i32) -> HitTarget {
         if pt_in(self.close_btn, x, y) {
             return HitTarget::CloseBtn;
+        }
+        if pt_in(self.theme_btn, x, y) {
+            return HitTarget::ThemeBtn;
         }
         for (m, r) in self.mode_btns {
             if pt_in(r, x, y) {
@@ -122,9 +163,9 @@ fn pt_in(r: RECT, x: i32, y: i32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
-pub fn apply_win11_style(hwnd: HWND) {
+pub fn apply_win11_style(hwnd: HWND, is_dark: bool) {
     unsafe {
-        let dark: i32 = 1;
+        let dark: i32 = i32::from(is_dark);
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
@@ -154,8 +195,9 @@ pub fn position_bottom_right(hwnd: HWND, scale: f32) {
     }
 }
 
-fn make_font(height: i32, weight: i32) -> HFONT {
-    let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+fn make_font(face_name: &str, height: i32, weight: i32) -> HFONT {
+    let mut face: Vec<u16> = face_name.encode_utf16().collect();
+    face.push(0);
     unsafe {
         CreateFontW(
             -height,
@@ -176,50 +218,56 @@ fn make_font(height: i32, weight: i32) -> HFONT {
     }
 }
 
-unsafe fn draw_centered_text(hdc: HDC, r: RECT, text: &str, color: u32, font: HFONT) {
-    let old_f = SelectObject(hdc, font);
-    let w: Vec<u16> = text.encode_utf16().collect();
-    let mut sz: windows_sys::Win32::Foundation::SIZE = core::mem::zeroed();
-    GetTextExtentPoint32W(hdc, w.as_ptr(), w.len() as i32, &mut sz);
-    let x = r.left + ((r.right - r.left) - sz.cx) / 2;
-    let y = r.top + ((r.bottom - r.top) - sz.cy) / 2;
-    SelectObject(hdc, old_f);
-    draw_text_line(hdc, x, y, text, color, font);
-}
-
 pub struct UiFonts {
     scale: f32,
+    is_zh: bool,
     title: HFONT,
     body: HFONT,
     label: HFONT,
     small: HFONT,
+    mono: HFONT,
+    mono_bold: HFONT,
 }
 
 impl UiFonts {
-    pub fn new(scale: f32) -> Self {
+    pub fn new(scale: f32, lang: Lang) -> Self {
         let s = |v: i32| ((v as f32) * scale).round().max(8.0) as i32;
+        let face = lang.ui_font_face();
         Self {
             scale,
-            title: make_font(s(14), FW_BOLD as i32),
-            body: make_font(s(12), FW_MEDIUM as i32),
-            label: make_font(s(11), FW_BOLD as i32),
-            small: make_font(s(10), FW_NORMAL as i32),
+            is_zh: lang == Lang::Zh,
+            title: make_font(face, s(13), FW_BOLD as i32),
+            body: make_font(face, s(12), FW_MEDIUM as i32),
+            label: make_font(face, s(11), FW_BOLD as i32),
+            small: make_font(face, s(10), FW_NORMAL as i32),
+            mono: make_font("Consolas", s(10), FW_NORMAL as i32),
+            mono_bold: make_font("Consolas", s(10), FW_BOLD as i32),
         }
     }
 
-    pub fn ensure_scale(&mut self, scale: f32) {
-        if (self.scale - scale).abs() > 0.05 {
+    pub fn ensure(&mut self, scale: f32, lang: Lang) {
+        let want_zh = lang == Lang::Zh;
+        if (self.scale - scale).abs() > 0.05 || self.is_zh != want_zh {
             self.destroy();
-            *self = Self::new(scale);
+            *self = Self::new(scale, lang);
         }
     }
 
     fn destroy(&mut self) {
         unsafe {
-            if !self.title.is_null() { DeleteObject(self.title); self.title = ptr::null_mut(); }
-            if !self.body.is_null() { DeleteObject(self.body); self.body = ptr::null_mut(); }
-            if !self.label.is_null() { DeleteObject(self.label); self.label = ptr::null_mut(); }
-            if !self.small.is_null() { DeleteObject(self.small); self.small = ptr::null_mut(); }
+            for f in [
+                &mut self.title,
+                &mut self.body,
+                &mut self.label,
+                &mut self.small,
+                &mut self.mono,
+                &mut self.mono_bold,
+            ] {
+                if !(*f).is_null() {
+                    DeleteObject(*f);
+                    *f = ptr::null_mut();
+                }
+            }
         }
     }
 }
@@ -230,21 +278,53 @@ impl Drop for UiFonts {
     }
 }
 
-fn state_badge_color(live: bool, state: ActiveState, mode: ControlMode) -> (u32, &'static str) {
-    if mode == ControlMode::Bypass {
-        return (rgb(185, 56, 56), "Bypass");
-    }
-    if !live {
-        return (rgb(71, 80, 95), "Standby");
-    }
-    match state {
-        ActiveState::Idle => (rgb(71, 80, 95), "Idle"),
-        ActiveState::Stereo20 => (rgb(37, 99, 235), "2.0 Stereo"),
-        ActiveState::Auto51Redirect => (rgb(16, 150, 108), "Auto 5.1→Side"),
-        ActiveState::Auto71Latched => (rgb(8, 145, 178), "Auto 7.1 Latch"),
-        ActiveState::Force71 => (rgb(124, 58, 237), "Force 7.1"),
-        ActiveState::Force51ToSide => (rgb(217, 119, 6), "Force 5.1→Side"),
-        ActiveState::Bypass => (rgb(185, 56, 56), "Bypass"),
+/// Vector-drawn Sun (when currently dark, click -> light) or Moon (when currently light, click -> dark).
+unsafe fn draw_theme_icon(hdc: HDC, r: RECT, is_dark: bool, color: u32, bg: u32, scale: f32) {
+    let cx = (r.left + r.right) / 2;
+    let cy = (r.top + r.bottom) / 2;
+    let s = |v: i32| ((v as f32) * scale).round().max(1.0) as i32;
+
+    if is_dark {
+        // Sun icon
+        let core_r = s(3);
+        fill_circle(hdc, cx, cy, core_r, color);
+        let pen = CreatePen(PS_SOLID, s(1), color);
+        let old_p = SelectObject(hdc, pen);
+        let r1 = s(5);
+        let r2 = s(7);
+        let diag1 = s(4);
+        let diag2 = s(5);
+        let rays = [
+            (0, -r1, 0, -r2),
+            (0, r1, 0, r2),
+            (-r1, 0, -r2, 0),
+            (r1, 0, r2, 0),
+            (-diag1, -diag1, -diag2, -diag2),
+            (diag1, -diag1, diag2, -diag2),
+            (-diag1, diag1, -diag2, diag2),
+            (diag1, diag1, diag2, diag2),
+        ];
+        for (x1, y1, x2, y2) in rays {
+            MoveToEx(hdc, cx + x1, cy + y1, ptr::null_mut());
+            LineTo(hdc, cx + x2, cy + y2);
+        }
+        SelectObject(hdc, old_p);
+        DeleteObject(pen);
+    } else {
+        // Crescent Moon icon
+        let outer_r = s(6);
+        let brush = CreateSolidBrush(color);
+        let pen = CreatePen(PS_SOLID, 1, color);
+        let old_b = SelectObject(hdc, brush);
+        let old_p = SelectObject(hdc, pen);
+        Ellipse(hdc, cx - outer_r, cy - outer_r, cx + outer_r, cy + outer_r);
+        SelectObject(hdc, old_p);
+        SelectObject(hdc, old_b);
+        DeleteObject(pen);
+        DeleteObject(brush);
+
+        let cut_r = s(5);
+        fill_circle(hdc, cx + s(3), cy - s(2), cut_r, bg);
     }
 }
 
@@ -253,6 +333,8 @@ pub unsafe fn paint_popup(
     hwnd: HWND,
     hdc: HDC,
     scale: f32,
+    palette: &UiPalette,
+    lang: Lang,
     fonts: &mut UiFonts,
     snap: &TelemetrySnapshot,
     live: bool,
@@ -263,7 +345,8 @@ pub unsafe fn paint_popup(
     display_out_rms: &[f32; NUM_CHANNELS],
     hover: HitTarget,
 ) {
-    fonts.ensure_scale(scale);
+    fonts.ensure(scale, lang);
+    let strs = strings(lang);
     let s = |v: i32| ((v as f32) * scale).round() as i32;
 
     let mut cr: RECT = core::mem::zeroed();
@@ -279,114 +362,204 @@ pub unsafe fn paint_popup(
     let old_bmp = SelectObject(mem_dc, bmp);
 
     let layout = PopupLayout::compute(w, h, scale);
-    let pad = s(14);
+    let pad = s(12);
     let inner_w = w - pad * 2;
 
-    // Background canvas + subtle border
+    // 1. Canvas background + subtle outer border
     fill_round_rect(
         mem_dc,
         RECT { left: 0, top: 0, right: w, bottom: h },
         0,
-        rgb(19, 22, 28),
-        Some(rgb(48, 54, 66)),
+        palette.bg_canvas,
+        Some(palette.border_default),
     );
 
-    // Header
-    draw_text_line(mem_dc, pad, s(12), "X-Fi Smart 5.1 / 7.1", rgb(241, 245, 249), fonts.title);
+    // 2. Header band (opaque Bento strip)
+    let header_h = s(54);
+    fill_round_rect(
+        mem_dc,
+        RECT { left: 1, top: 1, right: w - 1, bottom: header_h },
+        0,
+        palette.header_bg,
+        None,
+    );
+    let sep_pen = CreatePen(PS_SOLID, 1, palette.border_default);
+    let old_p = SelectObject(mem_dc, sep_pen);
+    MoveToEx(mem_dc, 1, header_h, ptr::null_mut());
+    LineTo(mem_dc, w - 1, header_h);
+    SelectObject(mem_dc, old_p);
+    DeleteObject(sep_pen);
 
-    let (badge_bg, badge_label) = state_badge_color(live, snap.active_state, snap.mode);
-    let badge_w = s(106);
-    let badge_rect = RECT {
-        left: layout.close_btn.left - badge_w - s(8),
-        top: s(14),
-        right: layout.close_btn.left - s(8),
-        bottom: s(36),
+    // Brand badge "JA"
+    let brand_rect = RECT {
+        left: pad,
+        top: s(13),
+        right: pad + s(26),
+        bottom: s(39),
     };
-    fill_round_rect(mem_dc, badge_rect, s(10), badge_bg, None);
-    draw_centered_text(mem_dc, badge_rect, badge_label, rgb(255, 255, 255), fonts.small);
+    fill_round_rect(mem_dc, brand_rect, s(7), palette.primary, None);
+    draw_text_centered(mem_dc, brand_rect, "JA", rgb(255, 255, 255), fonts.label);
+
+    let title_x = brand_rect.right + s(8);
+    draw_text_line(mem_dc, title_x, s(10), "X-Fi Smart 5.1/7.1", palette.text_primary, fonts.title);
 
     let sr_khz = (snap.sample_rate_hz as f32) / 1000.0;
     let host_txt = if !connected {
-        "Chờ audiodg.exe khởi tạo...".to_string()
+        strs.host_waiting.to_string()
     } else if live {
-        format!("{:.1} kHz • audiodg Live (PID {})", sr_khz, snap.host_pid)
+        format!("{:.1} kHz • {} ({})", sr_khz, strs.host_live, snap.host_pid)
     } else {
-        format!("{:.1} kHz • audiodg Standby", sr_khz)
+        format!("{:.1} kHz • {}", sr_khz, strs.host_standby)
     };
     draw_text_line(
         mem_dc,
-        pad,
-        s(35),
+        title_x,
+        s(31),
         &host_txt,
-        if live { rgb(148, 163, 184) } else { rgb(120, 128, 144) },
-        fonts.small,
+        if live { palette.text_secondary } else { palette.text_muted },
+        fonts.mono,
+    );
+
+    // Status pill with colored indicator dot
+    let accent = palette.state_accent(live, snap.active_state, snap.mode);
+    let badge_label = strs.state_badge(live, snap.active_state, snap.mode);
+    let badge_w = s(108);
+    let badge_rect = RECT {
+        left: layout.theme_btn.left - badge_w - s(6),
+        top: s(14),
+        right: layout.theme_btn.left - s(6),
+        bottom: s(36),
+    };
+    let pill_bg = palette.pill_bg(palette.header_bg, accent);
+    let pill_border = palette.pill_border(palette.header_bg, accent);
+    fill_round_rect(mem_dc, badge_rect, s(11), pill_bg, Some(pill_border));
+    fill_circle(mem_dc, badge_rect.left + s(10), (badge_rect.top + badge_rect.bottom) / 2, s(3), accent);
+    let text_rect = RECT {
+        left: badge_rect.left + s(16),
+        top: badge_rect.top,
+        right: badge_rect.right - s(4),
+        bottom: badge_rect.bottom,
+    };
+    draw_text_centered(mem_dc, text_rect, badge_label, accent, fonts.small);
+
+    // Theme toggle button (Sun / Moon vector icon)
+    let theme_bg = if hover == HitTarget::ThemeBtn {
+        palette.card_hover_bg
+    } else {
+        palette.sub_card_bg
+    };
+    fill_round_rect(mem_dc, layout.theme_btn, s(6), theme_bg, Some(palette.border_default));
+    draw_theme_icon(
+        mem_dc,
+        layout.theme_btn,
+        palette.is_dark,
+        palette.text_secondary,
+        theme_bg,
+        scale,
     );
 
     // Close button
-    let close_bg = if hover == HitTarget::CloseBtn { rgb(58, 65, 78) } else { rgb(32, 36, 44) };
-    fill_round_rect(mem_dc, layout.close_btn, s(6), close_bg, None);
-    draw_centered_text(mem_dc, layout.close_btn, "×", rgb(226, 232, 240), fonts.title);
+    let close_bg = if hover == HitTarget::CloseBtn {
+        palette.pill_bg(palette.header_bg, palette.rose)
+    } else {
+        palette.sub_card_bg
+    };
+    let close_fg = if hover == HitTarget::CloseBtn {
+        palette.rose
+    } else {
+        palette.text_secondary
+    };
+    fill_round_rect(mem_dc, layout.close_btn, s(6), close_bg, Some(palette.border_default));
+    draw_text_centered(mem_dc, layout.close_btn, "×", close_fg, fonts.title);
 
-    // 4 Mode buttons
+    // 3. Mode segmented dock
+    fill_round_rect(
+        mem_dc,
+        layout.dock_rect,
+        s(9),
+        palette.sub_card_bg,
+        Some(palette.border_default),
+    );
     for (m, r) in layout.mode_btns {
         let active = snap.mode == m;
         let hovered = hover == HitTarget::Mode(m);
+        let m_accent = palette.mode_accent(m);
         let fill = if active {
-            match m {
-                ControlMode::Auto => rgb(16, 148, 108),
-                ControlMode::Force71Native => rgb(124, 58, 237),
-                ControlMode::Force51ToSide => rgb(217, 119, 6),
-                ControlMode::Bypass => rgb(185, 56, 56),
-            }
+            m_accent
         } else if hovered {
-            rgb(44, 50, 62)
+            palette.card_hover_bg
         } else {
-            rgb(30, 34, 42)
+            palette.sub_card_bg
         };
-        let border = if active { None } else { Some(rgb(52, 58, 72)) };
+        let fg = if active {
+            palette.active_button_text(m_accent)
+        } else {
+            palette.text_secondary
+        };
+        let border = if active { None } else { None };
         fill_round_rect(mem_dc, r, s(7), fill, border);
-        draw_centered_text(
-            mem_dc,
-            r,
-            m.short_label(),
-            if active { rgb(255, 255, 255) } else { rgb(203, 213, 225) },
-            fonts.label,
-        );
+        draw_text_centered(mem_dc, r, strs.mode_short(m), fg, fonts.label);
     }
 
-    // 8-Channel IN/OUT meters
+    // 4. 8-channel Bento meter card
+    fill_round_rect(
+        mem_dc,
+        layout.card_rect,
+        s(10),
+        palette.card_bg,
+        Some(palette.border_default),
+    );
     draw_channel_meters(
         mem_dc,
-        pad,
-        s(108),
-        inner_w,
+        layout.card_rect.left + s(9),
+        layout.card_rect.top + s(8),
+        (layout.card_rect.right - layout.card_rect.left) - s(18),
         scale,
+        palette,
+        strs,
         display_in_peak,
         display_out_peak,
         display_in_rms,
         display_out_rms,
         snap.redirect_mix,
-        fonts.label,
         fonts.small,
+        fonts.mono,
+        fonts.mono_bold,
     );
 
-    // Footer: redirect mix bar + unlatch countdown
-    let mix_top = h - s(76);
+    // 5. Footer Bento strip
+    let footer_top = h - s(78);
+    fill_round_rect(
+        mem_dc,
+        RECT { left: 1, top: footer_top, right: w - 1, bottom: h - 1 },
+        0,
+        palette.header_bg,
+        None,
+    );
+    let fsep_pen = CreatePen(PS_SOLID, 1, palette.border_default);
+    let old_fp = SelectObject(mem_dc, fsep_pen);
+    MoveToEx(mem_dc, 1, footer_top, ptr::null_mut());
+    LineTo(mem_dc, w - 1, footer_top);
+    SelectObject(mem_dc, old_fp);
+    DeleteObject(fsep_pen);
+
+    let mix_top = footer_top + s(9);
     let mix_pct = (snap.redirect_mix * 100.0).round() as i32;
     let latch_txt = if snap.mode == ControlMode::Auto && snap.latched_71 && live {
         format!(
-            "Redirect Mix: {}%  •  Nhả chốt sau {:.1}s",
+            "Redirect Mix: {}%  •  {} {:.1}s",
             mix_pct,
+            strs.mix_unlatch_in,
             (snap.unlatch_remaining_ms as f32) / 1000.0
         )
     } else if snap.redirect_mix >= 0.99 {
-        "Redirect Mix: 100% (5.1 RL/RR → SL/SR)".to_string()
+        strs.mix_redirect_full.to_string()
     } else if snap.redirect_mix <= 0.01 {
-        "Redirect Mix: 0% (7.1 Native / Bypass)".to_string()
+        strs.mix_native_zero.to_string()
     } else {
-        format!("Redirect Mix: {}% (Đang chuyển mượt)", mix_pct)
+        format!("Redirect Mix: {}% ({})", mix_pct, strs.mix_fading)
     };
-    draw_text_line(mem_dc, pad, mix_top, &latch_txt, rgb(176, 186, 202), fonts.small);
+    draw_text_line(mem_dc, pad, mix_top, &latch_txt, palette.text_secondary, fonts.small);
 
     draw_meter_strip(
         mem_dc,
@@ -396,40 +569,32 @@ pub unsafe fn paint_popup(
         s(6),
         snap.redirect_mix,
         0.0,
-        rgb(16, 185, 129),
-        rgb(209, 250, 229),
-        rgb(32, 36, 44),
+        palette.emerald,
+        palette.emerald,
+        palette.rose,
+        palette.meter_track,
     );
 
-    // Unlatch quick buttons row
-    draw_text_line(
-        mem_dc,
-        pad,
-        h - s(34),
-        "Nhả chốt 7.1 (im lặng):",
-        rgb(148, 163, 184),
-        fonts.small,
-    );
+    draw_text_line(mem_dc, pad, h - s(31), strs.unlatch_label, palette.text_muted, fonts.small);
     for (ms, r) in layout.unlatch_btns {
         let active = snap.unlatch_silence_ms == ms;
         let hovered = hover == HitTarget::Unlatch(ms);
         let fill = if active {
-            rgb(51, 65, 85)
+            palette.pill_bg(palette.header_bg, palette.cyan)
         } else if hovered {
-            rgb(40, 46, 58)
+            palette.card_hover_bg
         } else {
-            rgb(27, 31, 38)
+            palette.sub_card_bg
         };
-        let border = if active { Some(rgb(56, 189, 248)) } else { Some(rgb(48, 54, 66)) };
+        let border = if active {
+            Some(palette.pill_border(palette.header_bg, palette.cyan))
+        } else {
+            Some(palette.border_default)
+        };
+        let fg = if active { palette.cyan } else { palette.text_secondary };
         fill_round_rect(mem_dc, r, s(5), fill, border);
         let lbl = format!("{:.1}s", (ms as f32) / 1000.0);
-        draw_centered_text(
-            mem_dc,
-            r,
-            &lbl,
-            if active { rgb(186, 230, 253) } else { rgb(176, 186, 202) },
-            fonts.small,
-        );
+        draw_text_centered(mem_dc, r, &lbl, fg, fonts.mono_bold);
     }
 
     BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);

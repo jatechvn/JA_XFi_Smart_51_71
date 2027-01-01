@@ -56,7 +56,7 @@ if ($PayloadDir) {
     $IniDefaultSrc = $null
 }
 
-Write-Host "=== JA_XFi_Smart_51_71 v1.1 All-in-One Installer ===" -ForegroundColor Cyan
+Write-Host "=== JA_XFi_Smart_51_71 v1.2.1 All-in-One Installer ===" -ForegroundColor Cyan
 
 if (-not (Test-Path $DllSrc)) { throw "Missing DLL payload: $DllSrc" }
 if (-not (Test-Path $TraySrc)) { throw "Missing Tray EXE payload: $TraySrc" }
@@ -306,7 +306,7 @@ if ($RuleSrc -and (Test-Path $RuleSrc)) {
 } else {
     $ruleContent = @"
 # Auto-detect 5.1 Legacy (RL/RR -> SL/SR) vs 7.1 Native (all 8ch independent)
-# Managed by JA_XFi_Smart_51_71 v1.1 All-in-One
+# Managed by JA_XFi_Smart_51_71 v1.2.1 All-in-One
 Stage: post-mix
 Device: Creative SB X-Fi
 Channel: L R C LFE RL RR SL SR
@@ -352,11 +352,43 @@ if (-not (Test-Path $ConfigIniPath)) {
 }
 & icacls.exe $ConfigIniPath /grant "*S-1-5-11:M" /C | Out-Null
 
-# 6. Install Tray App & adjust MPC-HC64
-Write-Host "`n[6/7] Installing xfi_smart_tray.exe..." -ForegroundColor Yellow
+# 6. Install Tray App, create shortcuts & adjust MPC-HC64
+Write-Host "`n[6/7] Installing xfi_smart_tray.exe & shortcuts..." -ForegroundColor Yellow
 New-Item -ItemType Directory -Force -Path $TrayInstallDir | Out-Null
 Copy-Item -Path $TraySrc -Destination $TrayExeDest -Force
 Write-Host "  Installed Tray App -> $TrayExeDest" -ForegroundColor Green
+
+$ShortcutName = "JA X-Fi Smart 5.1-7.1.lnk"
+$DesktopShortcut = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $ShortcutName
+$StartMenuDir = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "JA X-Fi Smart 5.1-7.1"
+$StartMenuShortcut = Join-Path $StartMenuDir $ShortcutName
+
+New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
+$wsh = New-Object -ComObject WScript.Shell
+foreach ($lnkPath in @($DesktopShortcut, $StartMenuShortcut)) {
+    $sc = $wsh.CreateShortcut($lnkPath)
+    $sc.TargetPath = $TrayExeDest
+    $sc.WorkingDirectory = $TrayInstallDir
+    $sc.IconLocation = "$TrayExeDest,0"
+    $sc.Description = "JA X-Fi Smart 5.1/7.1 Audio Router & Monitor"
+    $sc.Save()
+}
+[System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh) | Out-Null
+Write-Host "  Created Desktop shortcut    -> $DesktopShortcut" -ForegroundColor Green
+Write-Host "  Created Start Menu shortcut -> $StartMenuShortcut" -ForegroundColor Green
+
+# Notify Explorer/Shell to refresh cached shortcut icons immediately
+try {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class ShellRefresh {
+    [DllImport("shell32.dll")]
+    public static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);
+}
+"@ -ErrorAction SilentlyContinue
+    [ShellRefresh]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+} catch {}
 
 $mpcKey = "HKCU:\Software\MPC-HC\MPC-HC\Settings"
 if (Test-Path $mpcKey) {
@@ -386,6 +418,8 @@ if (-not $NoStartTray) {
 }
 
 Write-Host "`n=== Installation Complete! ===" -ForegroundColor Cyan
-Write-Host "DLL:      $EapoDllDest"
-Write-Host "Tray App: $TrayExeDest"
-Write-Host "Config:   $ConfigIniPath"
+Write-Host "DLL:        $EapoDllDest"
+Write-Host "Tray App:   $TrayExeDest"
+Write-Host "Desktop:    $DesktopShortcut"
+Write-Host "Start Menu: $StartMenuShortcut"
+Write-Host "Config:     $ConfigIniPath"

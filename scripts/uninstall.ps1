@@ -40,6 +40,15 @@ if (Test-Path $EapoDllDest) {
     }
 }
 
+$DesktopShortcut = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "JA X-Fi Smart 5.1-7.1.lnk"
+$StartMenuDir = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "JA X-Fi Smart 5.1-7.1"
+if (Test-Path $DesktopShortcut) {
+    Remove-Item -Path $DesktopShortcut -Force
+}
+if (Test-Path $StartMenuDir) {
+    Remove-Item -Path $StartMenuDir -Recurse -Force
+}
+
 if (Test-Path $TrayInstallDir) {
     Remove-Item -Path $TrayInstallDir -Recurse -Force
 }
