@@ -68,6 +68,31 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
   </tr>
 </table>
 
+### Các trạng thái định tuyến (chế độ Auto)
+
+<table>
+  <tr>
+    <th align="center">Auto 5.1 Native</th>
+    <th align="center">Auto 5.1→Side</th>
+    <th align="center">Auto 7.1 Native</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/popup_dark_en.png" alt="Auto 5.1 Native (Dark)" width="265"></td>
+    <td align="center"><img src="docs/screenshots/popup_dark_en_51side.png" alt="Auto 5.1→Side (Dark)" width="265"></td>
+    <td align="center"><img src="docs/screenshots/popup_dark_en_71.png" alt="Auto 7.1 Native (Dark)" width="265"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/popup_light_en.png" alt="Auto 5.1 Native (Light)" width="265"></td>
+    <td align="center"><img src="docs/screenshots/popup_light_en_51side.png" alt="Auto 5.1→Side (Light)" width="265"></td>
+    <td align="center"><img src="docs/screenshots/popup_light_en_71.png" alt="Auto 7.1 Native (Light)" width="265"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Nguồn 5.1 (Side) — SL/SR đi thẳng không đổi, tỷ lệ chuyển hướng 0%.</sub></td>
+    <td align="center"><sub>Nguồn 5.1 Legacy (Back) — chuyển hướng RL/RR → SL/SR, tỷ lệ 100%.</sub></td>
+    <td align="center"><sub>Nguồn 7.1 Native — đủ 8 kênh độc lập, tỷ lệ chuyển hướng 0%.</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## Tính năng nổi bật

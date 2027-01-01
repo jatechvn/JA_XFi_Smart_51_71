@@ -68,6 +68,31 @@
   </tr>
 </table>
 
+### 路由状态（自动模式）
+
+<table>
+  <tr>
+    <th align="center">Auto 5.1 Native</th>
+    <th align="center">Auto 5.1→Side</th>
+    <th align="center">Auto 7.1 Native</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/popup_dark_en.png" alt="Auto 5.1 Native (Dark)" width="265"></td>
+    <td align="center"><img src="docs/screenshots/popup_dark_en_51side.png" alt="Auto 5.1→Side (Dark)" width="265"></td>
+    <td align="center"><img src="docs/screenshots/popup_dark_en_71.png" alt="Auto 7.1 Native (Dark)" width="265"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/popup_light_en.png" alt="Auto 5.1 Native (Light)" width="265"></td>
+    <td align="center"><img src="docs/screenshots/popup_light_en_51side.png" alt="Auto 5.1→Side (Light)" width="265"></td>
+    <td align="center"><img src="docs/screenshots/popup_light_en_71.png" alt="Auto 7.1 Native (Light)" width="265"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>5.1（侧环绕）音源 — SL/SR 原样直通，重定向混合 0%。</sub></td>
+    <td align="center"><sub>传统 5.1（后环绕）音源 — RL/RR 重定向至 SL/SR，重定向混合 100%。</sub></td>
+    <td align="center"><sub>原生 7.1 音源 — 8 声道完全独立，重定向混合 0%。</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## 核心特性
