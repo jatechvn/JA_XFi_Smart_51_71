@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.3.0] - 2027-01-02
+
+### ✨ Nhạc 2.0 ra đủ loa 7.1 qua CMSS-3D
+- **Vì sao cần:** CMSS-3D chỉ trải các luồng 2 kênh. Nhiều trình phát (Apple Music, YouTube trên Edge, MPC-HC) gửi luồng 8 kênh chỉ có `FL/FR`, nên loa Side và Rear im. Plugin giờ tự đưa `FL/FR` qua chính CMSS-3D của Creative.
+- **Cách bật:** nút `2.0 → 7.1` trong Popup, menu chuột phải, hoặc `stereo_upmix=1` trong `config.ini`. Mặc định tắt. Chỉ hoạt động ở chế độ Auto, và CMSS-3D phải đang bật trong bảng điều khiển Creative.
+- **Nhận nhạc 2.0:** khi `FL/FR` có tiếng đủ 1 giây mà sáu kênh kia bằng đúng 0. Tiếng thông báo dưới 3 giây không làm nhạc bị ngắt. Phim 5.1 và 7.1 đi đường cũ, không đổi.
+- **Hiển thị:** trạng thái mới `2.0 → 7.1`, số 2 màu xanh cyan. Popup báo kèm mã lỗi nếu không dùng được CMSS-3D.
+- **Chống vỡ tiếng:** CMSS-3D tăng Center đến khoảng 8 dB, nên plugin hạ âm lượng trong chốc lát khi tiếng sắp vượt mức tối đa.
+
+### ⚠️ Giới hạn
+- CMSS-3D làm nhạc trễ thêm khoảng 45 ms; khi xem video 2.0, tiếng có thể hơi chậm hơn hình.
+- Plugin chạy mã của Creative trong dịch vụ âm thanh Windows. Nếu mã đó gặp lỗi nặng, âm thanh có thể mất đến khi dịch vụ chạy lại.
+- Nguồn 2 kênh đã được Windows trải sẵn vẫn mang tên 7.1.
+- Tray từ 1.2.4 trở về trước không hiểu trạng thái mới; cài cả DLL và Tray từ cùng gói.
+
 ## [v1.2.4] - 2027-01-02
 
 ### 🔊 Plugin

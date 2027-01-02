@@ -141,8 +141,11 @@ impl UiPalette {
             ActiveState::Idle => self.idle_neutral,
             ActiveState::Stereo20 => self.primary,
             ActiveState::Auto51Redirect => self.emerald_badge_text,
-            // One color for everything Auto passes through; green means redirected.
-            ActiveState::Auto51Native | ActiveState::Auto71Latched => self.cyan,
+            // One color for everything that plays on its own or on all speakers; green means
+            // redirected.
+            ActiveState::Auto51Native | ActiveState::Auto71Latched | ActiveState::Stereo20Upmix => {
+                self.cyan
+            }
             ActiveState::Force71 => self.purple,
             ActiveState::Force51ToSide => self.amber,
             ActiveState::Bypass => self.rose,

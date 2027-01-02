@@ -30,6 +30,8 @@ pub const IDM_MODE_FORCE_71: usize = 1002;
 pub const IDM_MODE_FORCE_51: usize = 1003;
 pub const IDM_MODE_BYPASS: usize = 1004;
 
+pub const IDM_UPMIX: usize = 1005;
+
 pub const IDM_UNLATCH_1500: usize = 1101;
 pub const IDM_UNLATCH_2500: usize = 1102;
 pub const IDM_UNLATCH_5000: usize = 1103;
@@ -56,6 +58,7 @@ pub const IDM_ABOUT: usize = 1304;
 pub enum IconKind {
     Idle,
     Stereo20,
+    Stereo20Upmix,
     Auto51,
     Auto51Native,
     Auto71,
@@ -75,6 +78,7 @@ impl IconKind {
         match state {
             ActiveState::Idle => Self::Idle,
             ActiveState::Stereo20 => Self::Stereo20,
+            ActiveState::Stereo20Upmix => Self::Stereo20Upmix,
             ActiveState::Auto51Redirect => Self::Auto51,
             ActiveState::Auto51Native => Self::Auto51Native,
             ActiveState::Auto71Latched => Self::Auto71,
@@ -88,6 +92,7 @@ impl IconKind {
         match self {
             Self::Idle => ((100, 116, 139), (248, 250, 252), &GLYPH_A),
             Self::Stereo20 => ((0, 102, 255), (255, 255, 255), &GLYPH_2),
+            Self::Stereo20Upmix => ((6, 182, 212), (255, 255, 255), &GLYPH_2),
             Self::Auto51 => ((16, 185, 129), (255, 255, 255), &GLYPH_5),
             Self::Auto51Native => ((6, 182, 212), (255, 255, 255), &GLYPH_5),
             Self::Auto71 => ((6, 182, 212), (255, 255, 255), &GLYPH_7),
@@ -343,6 +348,7 @@ pub fn show_context_menu(
     hwnd: HWND,
     strs: &Strings,
     mode: ControlMode,
+    stereo_upmix: bool,
     unlatch_ms: u32,
     threshold_db_x10: i32,
     theme_pref: ThemePref,
@@ -387,6 +393,15 @@ pub fn show_context_menu(
         );
 
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+
+        let upmix_flags = MF_STRING
+            | if stereo_upmix {
+                MF_CHECKED
+            } else {
+                MF_UNCHECKED
+            };
+        let upmix_txt = to_wide_null(strs.menu_upmix);
+        AppendMenuW(menu, upmix_flags, IDM_UPMIX, upmix_txt.as_ptr());
 
         let sub_unlatch = CreatePopupMenu();
         if !sub_unlatch.is_null() {
@@ -534,5 +549,7 @@ mod tests {
         assert_eq!(native_71.2, &GLYPH_7);
         assert_eq!(redirect.2, &GLYPH_5);
         assert_ne!(native_51.0, redirect.0);
+        let upmix = style(ActiveState::Stereo20Upmix);
+        assert_eq!((upmix.0, upmix.2), (native_71.0, &GLYPH_2));
     }
 }

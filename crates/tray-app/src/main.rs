@@ -56,7 +56,7 @@ use tray::{
     IDM_LANG_EN, IDM_LANG_VI, IDM_LANG_ZH, IDM_MODE_AUTO, IDM_MODE_BYPASS, IDM_MODE_FORCE_51,
     IDM_MODE_FORCE_71, IDM_SHOW_POPUP, IDM_THEME_AUTO, IDM_THEME_DARK, IDM_THEME_LIGHT,
     IDM_THRESH_60, IDM_THRESH_72, IDM_THRESH_84, IDM_UNLATCH_1500, IDM_UNLATCH_2500,
-    IDM_UNLATCH_5000, WM_TRAYICON,
+    IDM_UNLATCH_5000, IDM_UPMIX, WM_TRAYICON,
 };
 
 #[link(name = "user32")]
@@ -114,6 +114,7 @@ enum ControlPatch {
     Mode(ControlMode),
     UnlatchMs(u32),
     ThresholdDbX10(i32),
+    StereoUpmix(bool),
 }
 
 impl ControlPatch {
@@ -129,6 +130,10 @@ impl ControlPatch {
                 threshold_db_x10,
                 ..current
             },
+            Self::StereoUpmix(stereo_upmix) => PersistedConfig {
+                stereo_upmix,
+                ..current
+            },
         }
     }
 }
@@ -138,6 +143,7 @@ fn control_to_config(control: ControlState) -> PersistedConfig {
         mode: control.mode,
         unlatch_silence_ms: control.unlatch_silence_ms,
         threshold_db_x10: control.threshold_db_x10,
+        stereo_upmix: control.stereo_upmix,
     }
 }
 
@@ -161,7 +167,13 @@ fn save_and_apply_patch(
         if let Some(state) = live {
             state.update_control(|control| {
                 let cfg = patch.apply_to(control_to_config(control));
-                (cfg.mode, cfg.unlatch_silence_ms, cfg.threshold_db_x10)
+                ControlState {
+                    mode: cfg.mode,
+                    unlatch_silence_ms: cfg.unlatch_silence_ms,
+                    threshold_db_x10: cfg.threshold_db_x10,
+                    stereo_upmix: cfg.stereo_upmix,
+                    ..control
+                }
             });
         }
     };
@@ -198,6 +210,8 @@ struct VisualSig {
     mix_pct: i32,
     sr: u32,
     unlatch_ms: u32,
+    stereo_upmix: bool,
+    upmix_status: u32,
     rem_tenths: u32,
     host_pid: u32,
     instances: u32,
@@ -249,6 +263,7 @@ impl AppState {
             mode: cfg.mode,
             unlatch_silence_ms: cfg.unlatch_silence_ms,
             threshold_db_x10: cfg.threshold_db_x10,
+            stereo_upmix: cfg.stereo_upmix,
             ..Default::default()
         };
         if let Some(c) = shm.as_ref() {
@@ -257,6 +272,7 @@ impl AppState {
             cfg.mode = snap.mode;
             cfg.unlatch_silence_ms = snap.unlatch_silence_ms;
             cfg.threshold_db_x10 = snap.threshold_db_x10;
+            cfg.stereo_upmix = snap.stereo_upmix;
         }
         let scale = window_scale(hwnd);
         let past = Instant::now() - Duration::from_secs(5);
@@ -298,6 +314,7 @@ impl AppState {
         self.cfg.mode = snap.mode;
         self.cfg.unlatch_silence_ms = snap.unlatch_silence_ms;
         self.cfg.threshold_db_x10 = snap.threshold_db_x10;
+        self.cfg.stereo_upmix = snap.stereo_upmix;
         self.snap = snap;
         self.shm = Some(client);
         self.last_heartbeat = 0;
@@ -319,6 +336,8 @@ impl AppState {
             mix_pct: (self.snap.redirect_mix * 100.0).round() as i32,
             sr: self.snap.sample_rate_hz,
             unlatch_ms: self.snap.unlatch_silence_ms,
+            stereo_upmix: self.snap.stereo_upmix,
+            upmix_status: self.snap.upmix_status as u32,
             rem_tenths: self.snap.unlatch_remaining_ms / 100,
             host_pid: self.snap.host_pid,
             instances: self.snap.active_instances,
@@ -415,6 +434,7 @@ impl AppState {
             self.snap.mode = self.cfg.mode;
             self.snap.unlatch_silence_ms = self.cfg.unlatch_silence_ms;
             self.snap.threshold_db_x10 = self.cfg.threshold_db_x10;
+            self.snap.stereo_upmix = self.cfg.stereo_upmix;
         }
 
         self.update_tray();
@@ -424,6 +444,10 @@ impl AppState {
                 InvalidateRect(self.hwnd, ptr::null(), 0);
             }
         }
+    }
+
+    fn toggle_upmix(&mut self) {
+        self.apply_patch(ControlPatch::StereoUpmix(!self.snap.stereo_upmix));
     }
 
     fn poll_shm(&mut self) {
@@ -471,6 +495,7 @@ impl AppState {
             self.snap.mode = self.cfg.mode;
             self.snap.unlatch_silence_ms = self.cfg.unlatch_silence_ms;
             self.snap.threshold_db_x10 = self.cfg.threshold_db_x10;
+            self.snap.stereo_upmix = self.cfg.stereo_upmix;
         }
 
         let mut meter_changed = false;
@@ -680,14 +705,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         (
                             strings(app.lang),
                             app.snap.mode,
+                            app.snap.stereo_upmix,
                             app.snap.unlatch_silence_ms,
                             app.snap.threshold_db_x10,
                             app.prefs.theme,
                             app.prefs.lang,
                         )
                     });
-                    if let Some((strs, mode, ms, db, tpref, lpref)) = menu_args {
-                        show_context_menu(hwnd, strs, mode, ms, db, tpref, lpref);
+                    if let Some((strs, mode, upmix, ms, db, tpref, lpref)) = menu_args {
+                        show_context_menu(hwnd, strs, mode, upmix, ms, db, tpref, lpref);
                     }
                 }
                 _ => {}
@@ -760,6 +786,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         app.apply_patch(ControlPatch::Mode(ControlMode::Force51ToSide))
                     }
                     IDM_MODE_BYPASS => app.apply_patch(ControlPatch::Mode(ControlMode::Bypass)),
+                    IDM_UPMIX => app.toggle_upmix(),
                     IDM_UNLATCH_1500 => app.apply_patch(ControlPatch::UnlatchMs(1500)),
                     IDM_UNLATCH_2500 => app.apply_patch(ControlPatch::UnlatchMs(2500)),
                     IDM_UNLATCH_5000 => app.apply_patch(ControlPatch::UnlatchMs(5000)),
@@ -900,6 +927,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 HitTarget::Unlatch(ms) => {
                     if let Ok(mut app) = cell.try_borrow_mut() {
                         app.apply_patch(ControlPatch::UnlatchMs(ms));
+                    }
+                }
+                HitTarget::Upmix => {
+                    if let Ok(mut app) = cell.try_borrow_mut() {
+                        app.toggle_upmix();
                     }
                 }
                 HitTarget::None => {}
@@ -1074,6 +1106,7 @@ mod tests {
         mode: ControlMode::Auto,
         unlatch_silence_ms: 7000,
         threshold_db_x10: -840,
+        stereo_upmix: true,
     };
     const TO_BYPASS: ControlPatch = ControlPatch::Mode(ControlMode::Bypass);
 
@@ -1133,6 +1166,21 @@ mod tests {
         for (patch, wanted) in [
             (
                 ControlPatch::UnlatchMs(1500),
+                PersistedConfig {
+                    unlatch_silence_ms: 1500,
+                    ..live
+                },
+            ),
+            (
+                ControlPatch::StereoUpmix(false),
+                PersistedConfig {
+                    unlatch_silence_ms: 1500,
+                    stereo_upmix: false,
+                    ..live
+                },
+            ),
+            (
+                ControlPatch::StereoUpmix(true),
                 PersistedConfig {
                     unlatch_silence_ms: 1500,
                     ..live

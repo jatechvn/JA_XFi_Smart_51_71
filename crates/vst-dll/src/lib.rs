@@ -3,6 +3,15 @@ use core::mem::size_of;
 use core::ptr;
 use core::sync::atomic::Ordering;
 
+mod cmss;
+mod com;
+mod endpoint;
+mod limiter;
+mod stereo_upmix;
+mod upmix_loader;
+
+use stereo_upmix::{StereoUpmix, MAX_BLOCK};
+use upmix_loader::UpmixLoader;
 use xfi_shared_ipc::config::PersistedConfig;
 use xfi_shared_ipc::shm::ShmHost;
 use xfi_shared_ipc::{
@@ -63,7 +72,7 @@ const HEADROOM_KNEE: f32 = 0.95;
 const HEADROOM_RANGE: f32 = 1.0 - HEADROOM_KNEE; // 0.05
 const PEAK_RELEASE_SECS: f32 = 0.080;
 const DEFAULT_SAMPLE_RATE: f32 = DEFAULT_SAMPLE_RATE_HZ as f32;
-const PLUGIN_VERSION: i32 = 1240;
+const PLUGIN_VERSION: i32 = 1300;
 
 // Channel indices (Windows WAVEFORMATEXTENSIBLE / Equalizer APO order)
 const CH_L: usize = 0;
@@ -295,13 +304,20 @@ struct SmartRouterState {
     latched_71: bool,
     rear_presence: RearPresence,
     last_control_raw: u64,
+    is_upmix_wanted: bool,
+    upmix: StereoUpmix,
     meter_in_peak: [f32; NUM_CHANNELS],
     meter_out_peak: [f32; NUM_CHANNELS],
     shm: Option<ShmHost>,
 }
 
 impl SmartRouterState {
-    fn new(sample_rate: f32, cfg: PersistedConfig, shm: Option<ShmHost>) -> Self {
+    fn new(
+        sample_rate: f32,
+        cfg: PersistedConfig,
+        shm: Option<ShmHost>,
+        upmix_loader: UpmixLoader,
+    ) -> Self {
         let mut s = Self {
             sample_rate: DEFAULT_SAMPLE_RATE,
             dt_secs: 1.0 / (DEFAULT_SAMPLE_RATE as f64),
@@ -326,6 +342,8 @@ impl SmartRouterState {
             latched_71: false,
             rear_presence: RearPresence::default(),
             last_control_raw: 0,
+            is_upmix_wanted: cfg.stereo_upmix,
+            upmix: StereoUpmix::new(upmix_loader, DEFAULT_SAMPLE_RATE),
             meter_in_peak: [0.0; NUM_CHANNELS],
             meter_out_peak: [0.0; NUM_CHANNELS],
             shm,
@@ -343,8 +361,10 @@ impl SmartRouterState {
                 mode: ControlMode::Auto,
                 unlatch_silence_ms: xfi_shared_ipc::DEFAULT_UNLATCH_MS,
                 threshold_db_x10: xfi_shared_ipc::DEFAULT_THRESHOLD_DB_X10,
+                stereo_upmix: false,
             },
             None,
+            UpmixLoader::idle(),
         )
     }
 
@@ -373,6 +393,7 @@ impl SmartRouterState {
         } else {
             DEFAULT_SAMPLE_RATE
         };
+        self.upmix.set_sample_rate(self.sample_rate);
         // Preserve the accumulated unlatch counters across sample-rate changes!
         self.recompute_timings();
     }
@@ -391,6 +412,7 @@ impl SmartRouterState {
     #[inline]
     fn reset(&mut self) {
         self.reset_detectors();
+        self.upmix.reset();
         self.redirect_mix = match self.mode {
             ControlMode::Force71Native | ControlMode::Bypass => 0.0,
             ControlMode::Auto | ControlMode::Force51ToSide => 1.0,
@@ -418,7 +440,24 @@ impl SmartRouterState {
         }
         self.unlatch_ms = ctrl.unlatch_silence_ms;
         self.threshold = db_x10_to_linear(ctrl.threshold_db_x10);
+        self.is_upmix_wanted = ctrl.stereo_upmix;
         self.recompute_timings();
+    }
+
+    /// # Safety
+    /// Every pointer must be valid for reading `frames` samples.
+    #[inline]
+    unsafe fn prepare_upmix(
+        &mut self,
+        inputs: &[*const f32; NUM_CHANNELS],
+        start: usize,
+        frames: usize,
+    ) {
+        let len = MAX_BLOCK.min(frames - start);
+        let block = inputs.map(|channel| core::slice::from_raw_parts(channel.add(start), len));
+        let is_allowed = self.mode == ControlMode::Auto;
+        self.upmix
+            .prepare(&block, self.threshold, is_allowed, self.is_upmix_wanted);
     }
 
     #[inline]
@@ -642,7 +681,9 @@ impl SmartRouterState {
             ControlMode::Force71Native => ActiveState::Force71,
             ControlMode::Force51ToSide => ActiveState::Force51ToSide,
             ControlMode::Auto => {
-                if self.latched_71 && self.rear_presence.is_confirmed {
+                if self.upmix.is_spreading() {
+                    ActiveState::Stereo20Upmix
+                } else if self.latched_71 && self.rear_presence.is_confirmed {
                     ActiveState::Auto71Latched
                 } else if self.latched_71 {
                     ActiveState::Auto51Native
@@ -672,6 +713,10 @@ impl SmartRouterState {
         st.last_block_frames.store(frames as u32, Ordering::Relaxed);
         st.active_ch_mask.store(active_ch_mask, Ordering::Relaxed);
         st.total_frames.fetch_add(frames as u64, Ordering::Relaxed);
+        let (upmix_status, upmix_error) = self.upmix.loader().status();
+        st.upmix_status
+            .store(upmix_status as u32, Ordering::Relaxed);
+        st.upmix_error.store(upmix_error as u32, Ordering::Relaxed);
         telemetry.finish();
     }
 }
@@ -804,6 +849,9 @@ extern "C" fn process_replacing(
         let mut out_sum_sq = [0.0f32; NUM_CHANNELS];
 
         for i in 0..frames {
+            if i % MAX_BLOCK == 0 {
+                state.prepare_upmix(&in_ptrs, i, frames);
+            }
             let l = *in_ptrs[CH_L].add(i);
             let r = *in_ptrs[CH_R].add(i);
             let c = *in_ptrs[CH_C].add(i);
@@ -813,17 +861,12 @@ extern "C" fn process_replacing(
             let sl = *in_ptrs[CH_SL].add(i);
             let sr = *in_ptrs[CH_SR].add(i);
 
-            *out_ptrs[CH_L].add(i) = l;
-            *out_ptrs[CH_R].add(i) = r;
-            *out_ptrs[CH_C].add(i) = c;
-            *out_ptrs[CH_LFE].add(i) = lfe;
-
             let (out_rl, out_rr, out_sl, out_sr) = state.step_sample(l, r, c, lfe, rl, rr, sl, sr);
-
-            *out_ptrs[CH_RL].add(i) = out_rl;
-            *out_ptrs[CH_RR].add(i) = out_rr;
-            *out_ptrs[CH_SL].add(i) = out_sl;
-            *out_ptrs[CH_SR].add(i) = out_sr;
+            let mut out = [l, r, c, lfe, out_rl, out_rr, out_sl, out_sr];
+            state.upmix.mix_into(i % MAX_BLOCK, &mut out);
+            for (ch, sample) in out.iter().enumerate() {
+                *out_ptrs[ch].add(i) = *sample;
+            }
 
             if track_meters {
                 accumulate_meter(&mut in_peak, &mut in_sum_sq, CH_L, l);
@@ -835,14 +878,9 @@ extern "C" fn process_replacing(
                 accumulate_meter(&mut in_peak, &mut in_sum_sq, CH_SL, sl);
                 accumulate_meter(&mut in_peak, &mut in_sum_sq, CH_SR, sr);
 
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_L, l);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_R, r);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_C, c);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_LFE, lfe);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_RL, out_rl);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_RR, out_rr);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_SL, out_sl);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_SR, out_sr);
+                for (ch, sample) in out.iter().enumerate() {
+                    accumulate_meter(&mut out_peak, &mut out_sum_sq, ch, *sample);
+                }
             }
         }
 
@@ -890,6 +928,9 @@ extern "C" fn process_accumulating(
         let mut out_sum_sq = [0.0f32; NUM_CHANNELS];
 
         for i in 0..frames {
+            if i % MAX_BLOCK == 0 {
+                state.prepare_upmix(&in_ptrs, i, frames);
+            }
             let l = *in_ptrs[CH_L].add(i);
             let r = *in_ptrs[CH_R].add(i);
             let c = *in_ptrs[CH_C].add(i);
@@ -901,23 +942,12 @@ extern "C" fn process_accumulating(
 
             let (out_rl, out_rr, out_sl, out_sr) = state.step_sample(l, r, c, lfe, rl, rr, sl, sr);
 
-            let wl = *out_ptrs[CH_L].add(i) + l;
-            let wr = *out_ptrs[CH_R].add(i) + r;
-            let wc = *out_ptrs[CH_C].add(i) + c;
-            let wlfe = *out_ptrs[CH_LFE].add(i) + lfe;
-            let wrl = *out_ptrs[CH_RL].add(i) + out_rl;
-            let wrr = *out_ptrs[CH_RR].add(i) + out_rr;
-            let wsl = *out_ptrs[CH_SL].add(i) + out_sl;
-            let wsr = *out_ptrs[CH_SR].add(i) + out_sr;
-
-            *out_ptrs[CH_L].add(i) = wl;
-            *out_ptrs[CH_R].add(i) = wr;
-            *out_ptrs[CH_C].add(i) = wc;
-            *out_ptrs[CH_LFE].add(i) = wlfe;
-            *out_ptrs[CH_RL].add(i) = wrl;
-            *out_ptrs[CH_RR].add(i) = wrr;
-            *out_ptrs[CH_SL].add(i) = wsl;
-            *out_ptrs[CH_SR].add(i) = wsr;
+            let mut out = [l, r, c, lfe, out_rl, out_rr, out_sl, out_sr];
+            state.upmix.mix_into(i % MAX_BLOCK, &mut out);
+            for (ch, sample) in out.iter_mut().enumerate() {
+                *sample += *out_ptrs[ch].add(i);
+                *out_ptrs[ch].add(i) = *sample;
+            }
 
             if track_meters {
                 accumulate_meter(&mut in_peak, &mut in_sum_sq, CH_L, l);
@@ -930,14 +960,9 @@ extern "C" fn process_accumulating(
                 accumulate_meter(&mut in_peak, &mut in_sum_sq, CH_SR, sr);
 
                 // Measure actual accumulated output values written to buffer
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_L, wl);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_R, wr);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_C, wc);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_LFE, wlfe);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_RL, wrl);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_RR, wrr);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_SL, wsl);
-                accumulate_meter(&mut out_peak, &mut out_sum_sq, CH_SR, wsr);
+                for (ch, sample) in out.iter().enumerate() {
+                    accumulate_meter(&mut out_peak, &mut out_sum_sq, ch, *sample);
+                }
             }
         }
 
@@ -951,7 +976,12 @@ extern "C" fn process_accumulating(
 pub extern "C" fn VSTPluginMain(_audio_master: AudioMasterCallback) -> *mut AEffect {
     let cfg = PersistedConfig::load_default();
     let shm = ShmHost::create_or_open(&cfg);
-    let state = Box::new(SmartRouterState::new(DEFAULT_SAMPLE_RATE, cfg, shm));
+    let state = Box::new(SmartRouterState::new(
+        DEFAULT_SAMPLE_RATE,
+        cfg,
+        shm,
+        UpmixLoader::start(),
+    ));
     let effect = Box::new(AEffect {
         magic: VST_MAGIC,
         dispatcher: Some(dispatcher),
@@ -1157,7 +1187,7 @@ mod tests {
         let cfg = PersistedConfig::default();
         let host = ShmHost::create_named_for_test(&name, &cfg).expect("create test shm");
         let client = ShmClient::open_named_for_test(&name).expect("open test shm");
-        let mut s = SmartRouterState::new(48_000.0, cfg, Some(host));
+        let mut s = SmartRouterState::new(48_000.0, cfg, Some(host), UpmixLoader::idle());
         let none = [0.0f32; NUM_CHANNELS];
         for peak in [f32::INFINITY, 0.5] {
             let mut in_peak = none;
@@ -1477,8 +1507,9 @@ mod tests {
             mode: ControlMode::Force51ToSide,
             unlatch_silence_ms: 2500,
             threshold_db_x10: -720,
+            stereo_upmix: false,
         };
-        let mut s = SmartRouterState::new(48_000.0, cfg, None);
+        let mut s = SmartRouterState::new(48_000.0, cfg, None, UpmixLoader::idle());
         let out = run_block(&mut s, 100, [0.0, 0.0, 0.0, 0.0, 0.90, -0.90, 0.50, -0.50]);
         assert_eq!(out[0], 0.0);
         assert_eq!(out[1], 0.0);
@@ -1554,8 +1585,10 @@ mod tests {
                 mode: ControlMode::Bypass,
                 unlatch_silence_ms: 2500,
                 threshold_db_x10: -720,
+                stereo_upmix: false,
             },
             None,
+            UpmixLoader::idle(),
         );
         let nz = -0.0_f32;
         let out = s_bypass.step_sample(nz, 0.25, nz, 0.0, nz, 0.3333333, -0.4444444, nz);
@@ -1578,8 +1611,9 @@ mod tests {
             mode: ControlMode::Force71Native,
             unlatch_silence_ms: 2500,
             threshold_db_x10: -720,
+            stereo_upmix: false,
         };
-        let mut s = SmartRouterState::new(48_000.0, cfg, None);
+        let mut s = SmartRouterState::new(48_000.0, cfg, None, UpmixLoader::idle());
         let out = run_block(&mut s, 500, [0.0, 0.0, 0.0, 0.0, 0.5, -0.5, 0.0, 0.0]);
         assert_eq!(out, [0.5, -0.5, 0.0, 0.0]);
     }
@@ -1590,7 +1624,7 @@ mod tests {
         let cfg = PersistedConfig::default();
         let host = ShmHost::create_named_for_test(&name, &cfg).expect("create test shm");
         let client = ShmClient::open_named_for_test(&name).expect("open test shm");
-        let mut s = SmartRouterState::new(48_000.0, cfg, Some(host));
+        let mut s = SmartRouterState::new(48_000.0, cfg, Some(host), UpmixLoader::idle());
 
         client.state().apply_control(ControlMode::Auto, 500, -720);
         s.sync_control_from_shm();
@@ -1623,7 +1657,7 @@ mod tests {
         let cfg = PersistedConfig::default();
         let host = ShmHost::create_named_for_test(&name, &cfg).expect("create test shm");
         let client = ShmClient::open_named_for_test(&name).expect("open test shm");
-        let mut s = SmartRouterState::new(48_000.0, cfg, Some(host));
+        let mut s = SmartRouterState::new(48_000.0, cfg, Some(host), UpmixLoader::idle());
 
         let frames = 480usize;
         let mut in_peak = [0.0f32; NUM_CHANNELS];

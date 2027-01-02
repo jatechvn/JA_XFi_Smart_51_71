@@ -1,6 +1,6 @@
 Project : JA_XFi_Smart_51_71
-Version : 1.2.4
+Version : 1.3.0
 Platform: Windows 10/11 x64
 Stack   : Rust (Workspace: xfi_shared_ipc, xfi_smart_51_71, xfi_smart_tray)
 Author  : JA-Tech (jatechvn)
-Summary : Auto-detect 5.1 Legacy (RL/RR -> SL/SR) vs 7.1 Native router for Creative SB X-Fi via Equalizer APO VST 2.4 with lock-free shared-memory IPC and Win32 system tray monitor.
+Summary : Auto-detect 5.1 Legacy (RL/RR -> SL/SR) vs 7.1 Native router with optional 2.0 -> 7.1 CMSS-3D stereo upmix for Creative SB X-Fi via Equalizer APO VST 2.4, lock-free shared-memory IPC, and Win32 system tray monitor.

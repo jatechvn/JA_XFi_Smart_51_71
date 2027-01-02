@@ -103,6 +103,8 @@ pub enum ActiveState {
     /// Passthrough like `Auto71Latched`, but only the sides carry surround: a 5.1 source
     /// that needs no redirect.
     Auto51Native = 7,
+    /// A 2.0 source that CMSS-3D spreads over all speakers.
+    Stereo20Upmix = 8,
 }
 
 impl ActiveState {
@@ -116,7 +118,31 @@ impl ActiveState {
             5 => Self::Force51ToSide,
             6 => Self::Bypass,
             7 => Self::Auto51Native,
+            8 => Self::Stereo20Upmix,
             _ => Self::Idle,
+        }
+    }
+}
+
+/// Whether the plugin can spread 2.0 sources over all speakers.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpmixStatus {
+    Off = 0,
+    Loading = 1,
+    Ready = 2,
+    /// CMSS-3D is missing or does not accept the current format.
+    Unavailable = 3,
+}
+
+impl UpmixStatus {
+    #[inline]
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            1 => Self::Loading,
+            2 => Self::Ready,
+            3 => Self::Unavailable,
+            _ => Self::Off,
         }
     }
 }
@@ -125,12 +151,15 @@ impl ActiveState {
 /// - bits  0..2  : `mode` (0..=3)
 /// - bits  2..18 : `unlatch_silence_ms` (200..=30000)
 /// - bits 18..30 : `threshold_db_x10 - MIN_THRESHOLD_DB_X10` (0..=1080)
-/// - bits 30..64 : monotonic sequence counter (34 bits)
+/// - bits 30..63 : monotonic sequence counter (33 bits)
+/// - bit  63     : `stereo_upmix`. The counter of older versions never got that far, so
+///   their control word reads as "off".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ControlState {
     pub mode: ControlMode,
     pub unlatch_silence_ms: u32,
     pub threshold_db_x10: i32,
+    pub stereo_upmix: bool,
     pub seq: u64,
 }
 
@@ -140,6 +169,7 @@ impl Default for ControlState {
             mode: ControlMode::Auto,
             unlatch_silence_ms: DEFAULT_UNLATCH_MS,
             threshold_db_x10: DEFAULT_THRESHOLD_DB_X10,
+            stereo_upmix: false,
             seq: 1,
         }
     }
@@ -150,14 +180,15 @@ pub fn pack_control(
     mode: ControlMode,
     unlatch_silence_ms: u32,
     threshold_db_x10: i32,
+    stereo_upmix: bool,
     seq: u64,
 ) -> u64 {
     let m = (mode as u64) & 0x3;
     let ms = (clamp_unlatch_ms(unlatch_silence_ms) as u64) & 0xFFFF;
     let thresh_off =
         ((clamp_threshold_db_x10(threshold_db_x10) - MIN_THRESHOLD_DB_X10) as u64) & 0xFFF;
-    let s = seq & ((1u64 << 34) - 1);
-    m | (ms << 2) | (thresh_off << 18) | (s << 30)
+    let s = seq & ((1u64 << 33) - 1);
+    m | (ms << 2) | (thresh_off << 18) | (s << 30) | (u64::from(stereo_upmix) << 63)
 }
 
 #[inline]
@@ -166,11 +197,12 @@ pub fn unpack_control(word: u64) -> ControlState {
     let ms = clamp_unlatch_ms(((word >> 2) & 0xFFFF) as u32);
     let thresh_off = ((word >> 18) & 0xFFF) as i32;
     let thresh_db_x10 = clamp_threshold_db_x10(MIN_THRESHOLD_DB_X10 + thresh_off);
-    let seq = word >> 30;
+    let seq = (word >> 30) & ((1u64 << 33) - 1);
     ControlState {
         mode,
         unlatch_silence_ms: ms,
         threshold_db_x10: thresh_db_x10,
+        stereo_upmix: word >> 63 != 0,
         seq,
     }
 }
@@ -211,7 +243,11 @@ pub struct ShmTelemetryState {
     /// Low 32 bits of the heartbeat the block being written will end with. Equal
     /// to the heartbeat while no write is in progress.
     pub block_started: AtomicU32,
-    pub _pad: [u32; 4],
+    /// `UpmixStatus`
+    pub upmix_status: AtomicU32,
+    /// HRESULT of the last failed load, 0 = none.
+    pub upmix_error: AtomicU32,
+    pub _pad: [u32; 2],
 }
 
 #[repr(C, align(64))]
@@ -248,6 +284,7 @@ pub struct TelemetrySnapshot {
     pub mode: ControlMode,
     pub unlatch_silence_ms: u32,
     pub threshold_db_x10: i32,
+    pub stereo_upmix: bool,
     pub control_seq: u64,
     pub heartbeat: u64,
     pub total_frames: u64,
@@ -258,6 +295,8 @@ pub struct TelemetrySnapshot {
     pub unlatch_remaining_ms: u32,
     pub last_block_frames: u32,
     pub active_ch_mask: u32,
+    pub upmix_status: UpmixStatus,
+    pub upmix_error: u32,
     pub in_peak: [f32; NUM_CHANNELS],
     pub out_peak: [f32; NUM_CHANNELS],
     pub in_rms: [f32; NUM_CHANNELS],
@@ -274,6 +313,7 @@ impl Default for TelemetrySnapshot {
             mode: ControlMode::Auto,
             unlatch_silence_ms: DEFAULT_UNLATCH_MS,
             threshold_db_x10: DEFAULT_THRESHOLD_DB_X10,
+            stereo_upmix: false,
             control_seq: 0,
             heartbeat: 0,
             total_frames: 0,
@@ -284,6 +324,8 @@ impl Default for TelemetrySnapshot {
             unlatch_remaining_ms: 0,
             last_block_frames: 0,
             active_ch_mask: 0,
+            upmix_status: UpmixStatus::Off,
+            upmix_error: 0,
             in_peak: [0.0; NUM_CHANNELS],
             out_peak: [0.0; NUM_CHANNELS],
             in_rms: [0.0; NUM_CHANNELS],
@@ -399,8 +441,13 @@ impl SharedState {
                 )
                 .is_ok()
             {
-                let packed =
-                    pack_control(cfg.mode, cfg.unlatch_silence_ms, cfg.threshold_db_x10, 1);
+                let packed = pack_control(
+                    cfg.mode,
+                    cfg.unlatch_silence_ms,
+                    cfg.threshold_db_x10,
+                    cfg.stereo_upmix,
+                    1,
+                );
                 self.control.control_packed.store(packed, Ordering::Release);
 
                 self.state.heartbeat.store(0, Ordering::Relaxed);
@@ -419,6 +466,8 @@ impl SharedState {
                 self.state.last_block_frames.store(0, Ordering::Relaxed);
                 self.state.active_ch_mask.store(0, Ordering::Relaxed);
                 self.state.block_started.store(0, Ordering::Relaxed);
+                self.state.upmix_status.store(0, Ordering::Relaxed);
+                self.state.upmix_error.store(0, Ordering::Relaxed);
 
                 for ch in 0..NUM_CHANNELS {
                     self.meters.in_peak_bits[ch].store(0, Ordering::Relaxed);
@@ -462,28 +511,39 @@ impl SharedState {
         unpack_control(self.load_control_raw())
     }
 
-    /// Atomically replaces all control fields with a bumped sequence number.
+    /// Atomically replaces mode and timings with a bumped sequence number.
     pub fn apply_control(
         &self,
         mode: ControlMode,
         unlatch_silence_ms: u32,
         threshold_db_x10: i32,
     ) -> ControlState {
-        self.update_control(|_| (mode, unlatch_silence_ms, threshold_db_x10))
+        self.update_control(|current| ControlState {
+            mode,
+            unlatch_silence_ms,
+            threshold_db_x10,
+            ..current
+        })
     }
 
-    /// Atomically updates only the fields returned by `f`, preserving concurrent changes
+    /// Atomically updates the fields that `f` changes (`seq` is set here), preserving concurrent changes
     /// to untouched fields via a CAS loop on the single 64-bit word.
     pub fn update_control<F>(&self, f: F) -> ControlState
     where
-        F: Fn(ControlState) -> (ControlMode, u32, i32),
+        F: Fn(ControlState) -> ControlState,
     {
         let mut cur = self.control.control_packed.load(Ordering::Acquire);
         loop {
             let cur_state = unpack_control(cur);
-            let (mode, ms, thresh) = f(cur_state);
+            let wanted = f(cur_state);
             let next_seq = cur_state.seq.wrapping_add(1).max(1);
-            let next = pack_control(mode, ms, thresh, next_seq);
+            let next = pack_control(
+                wanted.mode,
+                wanted.unlatch_silence_ms,
+                wanted.threshold_db_x10,
+                wanted.stereo_upmix,
+                next_seq,
+            );
             match self.control.control_packed.compare_exchange_weak(
                 cur,
                 next,
@@ -508,6 +568,7 @@ impl SharedState {
             mode: ctrl.mode,
             unlatch_silence_ms: ctrl.unlatch_silence_ms,
             threshold_db_x10: ctrl.threshold_db_x10,
+            stereo_upmix: ctrl.stereo_upmix,
             control_seq: ctrl.seq,
             heartbeat,
             total_frames: self.state.total_frames.load(Ordering::Relaxed),
@@ -519,6 +580,8 @@ impl SharedState {
             unlatch_remaining_ms: self.state.unlatch_remaining_ms.load(Ordering::Relaxed),
             last_block_frames: self.state.last_block_frames.load(Ordering::Relaxed),
             active_ch_mask: self.state.active_ch_mask.load(Ordering::Relaxed),
+            upmix_status: UpmixStatus::from_u32(self.state.upmix_status.load(Ordering::Relaxed)),
+            upmix_error: self.state.upmix_error.load(Ordering::Relaxed),
             active_instances: self.count_instances(),
             ..TelemetrySnapshot::default()
         };
@@ -600,7 +663,7 @@ mod tests {
         ] {
             for ms in [MIN_UNLATCH_MS, 1500, 2500, 5000, MAX_UNLATCH_MS] {
                 for db in [MIN_THRESHOLD_DB_X10, -840, -720, -600, MAX_THRESHOLD_DB_X10] {
-                    let w = pack_control(mode, ms, db, 123_456);
+                    let w = pack_control(mode, ms, db, true, 123_456);
                     let u = unpack_control(w);
                     assert_eq!(u.mode, mode);
                     assert_eq!(u.unlatch_silence_ms, ms);
@@ -626,6 +689,7 @@ mod tests {
             mode: ControlMode::Auto,
             unlatch_silence_ms: 2500,
             threshold_db_x10: -720,
+            stereo_upmix: false,
         };
         let host = ShmHost::create_named_for_test(&name, &cfg).expect("create test shm host");
         let client = ShmClient::open_named_for_test(&name).expect("open test shm client");
@@ -634,9 +698,10 @@ mod tests {
             .state()
             .apply_control(ControlMode::Force51ToSide, 5000, -600);
         // Partial update: change only threshold, preserving mode & timeout
-        client
-            .state()
-            .update_control(|c| (c.mode, c.unlatch_silence_ms, -840));
+        client.state().update_control(|c| ControlState {
+            threshold_db_x10: -840,
+            ..c
+        });
         let snap = host.state().read_snapshot();
         assert_eq!(snap.mode, ControlMode::Force51ToSide);
         assert_eq!(snap.unlatch_silence_ms, 5000);
@@ -683,6 +748,7 @@ mod tests {
             mode: ControlMode::Force71Native,
             unlatch_silence_ms: 1500,
             threshold_db_x10: -600,
+            stereo_upmix: false,
         };
         let n1 = Arc::clone(&name);
         let n2 = Arc::clone(&name);

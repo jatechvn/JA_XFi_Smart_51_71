@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, SetWindowPos, SystemParametersInfoW, HWND_TOPMOST,
     SPI_GETWORKAREA, SWP_SHOWWINDOW,
 };
-use xfi_shared_ipc::{ControlMode, TelemetrySnapshot, NUM_CHANNELS};
+use xfi_shared_ipc::{ActiveState, ControlMode, TelemetrySnapshot, UpmixStatus, NUM_CHANNELS};
 
 use crate::i18n::{strings, Lang, Strings};
 use crate::meter::{
@@ -39,6 +39,7 @@ pub enum HitTarget {
     CloseBtn,
     Mode(ControlMode),
     Unlatch(u32),
+    Upmix,
     WebsiteLink,
     AboutBackBtn,
 }
@@ -53,6 +54,7 @@ pub struct PopupLayout {
     pub website_btn: RECT,
     pub about_back_btn: RECT,
     pub unlatch_btns: [(u32, RECT); 3],
+    pub upmix_btn: RECT,
 }
 
 impl PopupLayout {
@@ -156,6 +158,14 @@ impl PopupLayout {
             );
         }
 
+        let footer_top = h - s(78);
+        let upmix_btn = RECT {
+            left: w - pad - s(72),
+            top: footer_top + s(4),
+            right: w - pad,
+            bottom: footer_top + s(24),
+        };
+
         Self {
             info_btn,
             theme_btn,
@@ -166,6 +176,7 @@ impl PopupLayout {
             website_btn,
             about_back_btn,
             unlatch_btns,
+            upmix_btn,
         }
     }
 
@@ -191,6 +202,9 @@ impl PopupLayout {
             if pt_in(self.about_back_btn, x, y) {
                 return HitTarget::AboutBackBtn;
             }
+        }
+        if pt_in(self.upmix_btn, x, y) {
+            return HitTarget::Upmix;
         }
         for (ms, r) in self.unlatch_btns {
             if pt_in(r, x, y) {
@@ -853,7 +867,12 @@ pub unsafe fn paint_popup(
 
     let mix_top = footer_top + s(9);
     let mix_pct = (snap.redirect_mix * 100.0).round() as i32;
-    let latch_txt = if snap.mode == ControlMode::Auto
+    let latch_txt = if live && snap.active_state == ActiveState::Stereo20Upmix {
+        strs.upmix_active.to_string()
+    } else if live && snap.stereo_upmix && snap.upmix_status == UpmixStatus::Unavailable {
+        // The code tells a missing card from a refused format when someone asks for help.
+        format!("{} (0x{:08X})", strs.upmix_missing, snap.upmix_error)
+    } else if snap.mode == ControlMode::Auto
         && snap.latched_71
         && live
         && snap.unlatch_remaining_ms > 0
@@ -903,9 +922,25 @@ pub unsafe fn paint_popup(
         palette.text_muted,
         fonts.small,
     );
-    for (ms, r) in layout.unlatch_btns {
-        let active = snap.unlatch_silence_ms == ms;
-        let hovered = hover == HitTarget::Unlatch(ms);
+    let toggles = [(
+        layout.upmix_btn,
+        HitTarget::Upmix,
+        snap.stereo_upmix,
+        strs.upmix_btn.to_string(),
+        fonts.small,
+    )]
+    .into_iter()
+    .chain(layout.unlatch_btns.into_iter().map(|(ms, r)| {
+        (
+            r,
+            HitTarget::Unlatch(ms),
+            snap.unlatch_silence_ms == ms,
+            format!("{:.1}s", (ms as f32) / 1000.0),
+            fonts.mono_bold,
+        )
+    }));
+    for (r, target, active, lbl, font) in toggles {
+        let hovered = hover == target;
         let fill = if active {
             palette.pill_bg(palette.header_bg, palette.cyan)
         } else if hovered {
@@ -924,8 +959,7 @@ pub unsafe fn paint_popup(
             palette.text_secondary
         };
         fill_round_rect(mem_dc, r, s(5), fill, border);
-        let lbl = format!("{:.1}s", (ms as f32) / 1000.0);
-        draw_text_centered(mem_dc, r, &lbl, fg, fonts.mono_bold);
+        draw_text_centered(mem_dc, r, &lbl, fg, font);
     }
 
     BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
@@ -973,6 +1007,15 @@ mod tests {
         let info_cy = (layout.info_btn.top + layout.info_btn.bottom) / 2;
         assert_eq!(layout.hit_test(info_cx, info_cy, false), HitTarget::InfoBtn);
         assert_eq!(layout.hit_test(info_cx, info_cy, true), HitTarget::InfoBtn);
+
+        let upmix = layout.upmix_btn;
+        let (ux, uy) = (
+            (upmix.left + upmix.right) / 2,
+            (upmix.top + upmix.bottom) / 2,
+        );
+        assert_eq!(layout.hit_test(ux, uy, false), HitTarget::Upmix);
+        assert!(upmix.top > layout.card_rect.bottom);
+        assert!(upmix.bottom < layout.unlatch_btns[0].1.top);
 
         let wb_cx = (layout.website_btn.left + layout.website_btn.right) / 2;
         let wb_cy = (layout.website_btn.top + layout.website_btn.bottom) / 2;

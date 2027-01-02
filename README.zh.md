@@ -6,7 +6,7 @@
 
 **适用于 Creative SB X-Fi 的零延迟智能 5.1 传统 (`RL/RR` → `SL/SR`) ↔ 7.1 原生音频路由**
 
-![Version](https://img.shields.io/badge/version-1.2.4-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.3.0-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Language](https://img.shields.io/badge/language-Rust-EA580C?style=flat-square)
 ![Latency](https://img.shields.io/badge/latency-0%20ms-10B981?style=flat-square)
@@ -35,6 +35,7 @@
 - **检测到原生 7.1 或现代 5.1（`SL/SR` 持续有有效信号）：** `RL/RR` 也有信号时显示「自动 7.1 原生」，否则显示「自动 5.1 原生」。两者都锁定为 8 声道原生直通，免疫直流偏置（DC）、底噪、短时毛刺（< 10 ms）以及 `NaN/Inf` 异常采样。
 - **自动解锁延迟：** 在可配置的静音时间（默认 `2.5s`）、纯 2.0 立体声播放（`5s`），或 `RL/RR` 累计有信号 `8s` 而 `SL/SR` 始终静音（例如影片从 7.1 音轨切换到 5.1 音轨）后，自动回到重定向模式。
 - **2.0 立体声与直通模式：** 逐位无损直通（bit-transparent，完整保留 `-0.0`）。
+- **2.0 → 7.1（可选，默认关闭）：** 使用 Creative 自带的 CMSS-3D 将立体声音乐输出到全部扬声器（需在 Creative 面板中开启）。仅在自动模式下生效，且只使 2.0 音源增加约 45 ms 延迟。
 
 ---
 
@@ -93,6 +94,22 @@
   </tr>
 </table>
 
+### 2.0 → 7.1 立体声扩展（CMSS-3D）
+
+<table>
+  <tr>
+    <th align="center">深色主题（English）</th>
+    <th align="center">浅色主题（English）</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/popup_dark_en_20upmix.png" alt="2.0 转 7.1 CMSS-3D 立体声扩展（深色）" width="360"></td>
+    <td align="center"><img src="docs/screenshots/popup_light_en_20upmix.png" alt="2.0 转 7.1 CMSS-3D 立体声扩展（浅色）" width="360"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>立体声 <code>FL/FR</code> 输入经 Creative 原生 CMSS-3D 扩展到 <code>FL/FR/FC/RL/RR/SL/SR</code>（不处理 <code>LFE</code>）。在自动模式下点击 <strong>2.0 → 7.1</strong> 按钮即可开关。</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## 核心特性
@@ -102,6 +119,7 @@
   - 抗误判强化：过滤直流偏置、带抖动/振铃的 DC 阶跃、短毛刺以及非有限值（`NaN`/`Inf`）。
   - 当 `RL/RR` 与 `SL/SR` 叠加超过 `±1.0` 时自动柔限幅，避免削波与跳变。
   - `2.0 立体声` 与 `直通` 逐位透明；DLL 文件属性内嵌版本信息。
+  - 可选 **`2.0 → 7.1` CMSS-3D 立体声扩展**：当 `FL/FR` 持续播放 `1s` 且其余 6 声道均为 `0` 时在后台线程加载 Creative 原生 CMSS-3D；`< 3s` 的系统提示音不会打断音乐；前瞻安全限幅器防止中置增益破音；仅对 2.0 音源增加约 `45 ms` 延迟，5.1/7.1 影片不受影响。
 - **无锁共享内存 IPC v2（`xfi_shared_ipc`）**
   - 通过 `Global\JA_XFi_Smart_51_71_SHM_V2`（Medium IL DACL）实现 `audiodg.exe` 与非管理员托盘程序之间的无锁通信。
   - 单一 64 位原子控制字（`AtomicU64`）确保并发更新安全无竞态。
@@ -113,6 +131,7 @@
   - 内置完整三语支持：**English**、**Tiếng Việt**、**简体中文**（默认跟随系统语言，可随时切换）。
   - 托盘图标根据当前路由状态动态变更字符与底色。
   - 安全配置写入：仅在 `config.ini` 原子保存成功后才切换运行模式；无法读写时清晰提示原因。
+  - 内置 **`2.0 → 7.1` 快捷开关按钮**，无法加载 CMSS-3D 时在底部显示十六进制错误码。
 - **安全两步式一体化安装与卸载**
   - 静默安装内置 **Equalizer APO 1.4.2 x64** 前校验 **SHA-256**。
   - 通过独立标记块修改 `config.txt`，完整保留用户原有滤镜（兼容 UTF-8、带 BOM 的 UTF-16 与 ANSI）。
@@ -136,7 +155,7 @@
 
 ### 一体化安装包（推荐）
 
-1. 将 **`JA_XFi_Smart_51_71_AllInOne_v1.2.4.zip`** 完整解压到本地目录。
+1. 将 **`JA_XFi_Smart_51_71_AllInOne_v1.3.0.zip`** 完整解压到本地目录。
 2. 在**普通 Windows 桌面会话**中双击 **`Install_AllInOne.cmd`**。
    > **重要提示：** 请**不要**右键选择“以管理员身份运行”。启动器会在您当前用户会话中保留 HKCU 开机自启与托盘启动，仅在系统级步骤时弹出 UAC 请求提权。
 3. 在 UAC 提示中点击 **是**，安装程序将自动完成以下步骤：
@@ -149,7 +168,7 @@
    - 重启 `Audiosrv` 服务并以普通权限（Medium IL）启动托盘程序。
 4. 若系统级步骤出错，原窗口将直接显示失败原因、警告及 `C:\Windows\Logs\JA_XFi_Smart_51_71\` 中的日志路径。
 
-> **从 v1.2.1 或更早版本升级：** 必须同时从同一个 `v1.2.4` 包安装 DLL 与托盘程序。`1.2.2` 及更高版本使用 **SHM v2** 共享内存布局，与 `v1.2.1` 不兼容。
+> **从 v1.2.1 或更早版本升级：** 必须同时从同一个 `v1.3.0` 包安装 DLL 与托盘程序。`1.2.2` 及更高版本使用 **SHM v2** 共享内存布局，与 `v1.2.1` 不兼容。
 
 ### 使用测试音频验证
 
@@ -170,8 +189,10 @@
   - **模式切换栏：** `自动`、`7.1 原生`、`5.1→侧置`、`直通`。
   - **顶部按钮：** 信息（`i` → 关于页面）、主题切换（深/浅）、关闭（`×`）。
   - **静音解锁延迟按钮：** 快速切换 `1.5s`、`2.5s`、`5.0s`。
+  - **`2.0 → 7.1` 按钮：** 开关 Creative CMSS-3D 立体声扩展（仅自动模式）。
 - **右键点击托盘图标：** 打开完整菜单：
   - 路由模式（`自动 (智能)`、`强制 7.1 原生`、`强制 5.1 → 侧环绕`、`直通 (Bypass)`）
+  - **2.0 → 7.1 (CMSS-3D)** 开关
   - **静音解锁延迟：** `1.5s`、`2.5s (默认)`、`5.0s`
   - **信号检测阈值：** `-60 dBFS (低灵敏)`、`-72 dBFS (默认)`、`-84 dBFS (高灵敏)`
   - **主题外观：** `跟随系统 (Windows)`、`深色 (Dark)`、`浅色 (Light)`
@@ -184,6 +205,7 @@
 | :---: | :---: | :--- | :--- |
 | **`A`** | 灰蓝（`#64748B`） | 空闲 / 待机 | 等待 `audiodg.exe` 或当前无音频流 |
 | **`2`** | 蓝色（`#0066FF`） | 2.0 立体声 | 立体声逐位无损直通 |
+| **`2`** | 青色（`#06B6D4`） | 2.0 → 7.1 | 立体声经 CMSS-3D 输出到全部扬声器 |
 | **`5`** | 翠绿（`#10B981`） | 自动 5.1→侧置 | 检测到传统 5.1，已将 `RL/RR` 重定向到 `SL/SR` |
 | **`5`** | 青色（`#06B6D4`） | 自动 5.1 原生 | 标准 5.1 已位于 `SL/SR`，各声道保持不变 |
 | **`7`** | 青色（`#06B6D4`） | 自动 7.1 原生 | `SL/SR` 与 `RL/RR` 均有信号，保持 8 声道原生直通 |
@@ -200,12 +222,14 @@
 | `mode` | `auto` | `auto`, `force_71`, `force_51_side`, `bypass` | 当前路由模式 |
 | `unlatch_silence_ms` | `2500` | `200` – `30000`（毫秒） | 7.1 解锁回退到 5.1 重定向前的静音等待时长 |
 | `threshold_db_x10` | `-720` | `-1200` – `-120`（0.1 dBFS） | 信号检测阈值（`-720` 表示 `-72.0 dBFS`） |
+| `stereo_upmix` | `0` | `0`、`1` | 通过 CMSS-3D 将 2.0 音源输出到全部 7.1 扬声器 |
 
 ```ini
 # JA_XFi_Smart_51_71 configuration
 mode=auto
 unlatch_silence_ms=2500
 threshold_db_x10=-720
+stereo_upmix=0
 ```
 
 > **提示：** 界面偏好（`Theme`、`Language`）按用户独立保存于 `HKCU\Software\JA_Tech\JA_XFi_Smart_51_71`。
@@ -232,6 +256,7 @@ threshold_db_x10=-720
 ### 常见问题
 
 - **托盘提示 *“设置未更改”*：** 当前账户没有 `C:\ProgramData\JA_XFi_Smart_51_71\config.ini` 写入权限，或该文件正被其他程序占用。关闭占用程序并检查文件权限。
+- **`2.0 → 7.1`（CMSS-3D）未生效或显示错误码：** 请确认插件处于 **自动（Auto）** 模式，且 Creative 控制面板中已开启 **CMSS-3D**。此功能仅使 2.0 音源增加约 `45 ms` 延迟，若观看 2.0 视频出现音画略微不同步可随时关闭。若加载失败，弹窗底部会显示 `0x...` 错误码。
 - **卸载时保留了 Equalizer APO 挂接：** 若挂接由 `DeviceSelector.exe` 或旧版安装器创建，卸载器会安全保留并提示警告。请打开 `C:\Program Files\EqualizerAPO\DeviceSelector.exe`，取消勾选 **Creative SB X-Fi Speakers** 后重启系统。
 - **旧版 v1.2.1 曾覆盖个人滤镜：** v1.2.2 及更高版本的安装器可识别保存在 `config.txt.orig` 中的旧滤镜，并在卸载时自动还原（前提是 `config.txt` 未被手动改动）。
 - **安装/卸载日志：** 位于 `C:\Windows\Logs\JA_XFi_Smart_51_71\`。
@@ -268,7 +293,7 @@ flowchart LR
 JA_XFi_Smart_51_71/
 ├── crates/
 │   ├── shared-ipc/        # 无锁 SHM v2 布局、SDDL/ACL 与 config.ini 编解码
-│   ├── vst-dll/           # VST 2.4 DSP 路由、抗直流/噪音强化、ABI 端到端测试
+│   ├── vst-dll/           # VST 2.4 DSP 路由、抗直流/噪音强化、可选 CMSS-3D 扩展与限幅器、ABI 端到端测试
 │   ├── tray-app/          # 原生 Win32 托盘、8 声道电平表、深浅主题、英/越/中
 │   └── build-support/     # Windows RC 版本资源编译辅助
 ├── scripts/

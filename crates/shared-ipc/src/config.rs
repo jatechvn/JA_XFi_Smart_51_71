@@ -37,6 +37,8 @@ pub struct PersistedConfig {
     pub mode: ControlMode,
     pub unlatch_silence_ms: u32,
     pub threshold_db_x10: i32,
+    /// Spread 2.0 sources over all speakers with CMSS-3D.
+    pub stereo_upmix: bool,
 }
 
 impl Default for PersistedConfig {
@@ -45,6 +47,7 @@ impl Default for PersistedConfig {
             mode: ControlMode::Auto,
             unlatch_silence_ms: DEFAULT_UNLATCH_MS,
             threshold_db_x10: DEFAULT_THRESHOLD_DB_X10,
+            stereo_upmix: false,
         }
     }
 }
@@ -126,6 +129,11 @@ impl PersistedConfig {
                             cfg.threshold_db_x10 = clamp_threshold_db_x10(db);
                         }
                     }
+                    "stereo_upmix" => match val.to_ascii_lowercase().as_str() {
+                        "1" | "true" | "on" => cfg.stereo_upmix = true,
+                        "0" | "false" | "off" => cfg.stereo_upmix = false,
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
@@ -135,10 +143,11 @@ impl PersistedConfig {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# JA_XFi_Smart_51_71 configuration\r\nmode={}\r\nunlatch_silence_ms={}\r\nthreshold_db_x10={}\r\n",
+            "# JA_XFi_Smart_51_71 configuration\r\nmode={}\r\nunlatch_silence_ms={}\r\nthreshold_db_x10={}\r\nstereo_upmix={}\r\n",
             self.mode.as_str(),
             clamp_unlatch_ms(self.unlatch_silence_ms),
             clamp_threshold_db_x10(self.threshold_db_x10),
+            u8::from(self.stereo_upmix),
         )
     }
 
@@ -236,6 +245,7 @@ mod tests {
             mode: ControlMode::Force71Native,
             unlatch_silence_ms: 5000,
             threshold_db_x10: -600,
+            stereo_upmix: true,
         };
         let s = cfg.serialize();
         assert_eq!(PersistedConfig::parse(&s), cfg);
@@ -245,6 +255,9 @@ mod tests {
         assert_eq!(clamped.mode, ControlMode::Auto);
         assert_eq!(clamped.unlatch_silence_ms, 200);
         assert_eq!(clamped.threshold_db_x10, -120);
+        // Files of older versions have no such line.
+        assert!(!clamped.stereo_upmix);
+        assert!(!PersistedConfig::parse("stereo_upmix=1\nstereo_upmix=off\n").stereo_upmix);
     }
 
     #[test]
@@ -256,6 +269,7 @@ mod tests {
             mode: ControlMode::Bypass,
             unlatch_silence_ms: 1500,
             threshold_db_x10: -840,
+            stereo_upmix: true,
         };
         cfg.save_to_path(&path).expect("save config");
         let loaded = PersistedConfig::load_from_path(&path).expect("load config");
@@ -270,6 +284,7 @@ mod tests {
             mode: ControlMode::Force51ToSide,
             unlatch_silence_ms: 5000,
             threshold_db_x10: -600,
+            stereo_upmix: true,
         };
         assert!(overwrite.save_to_path(&path).is_err());
         let still_old = PersistedConfig::load_from_path(&path).expect("old file intact");
@@ -287,6 +302,7 @@ mod tests {
         mode: ControlMode::Bypass,
         unlatch_silence_ms: 7000,
         threshold_db_x10: -720,
+        stereo_upmix: true,
     };
 
     fn temp_ini(tag: &str) -> std::path::PathBuf {
@@ -299,7 +315,7 @@ mod tests {
     #[test]
     fn encodings_written_by_notepad_keep_every_field() {
         let path = temp_ini("encoding");
-        let text = "mode=bypass\r\nunlatch_silence_ms=7000\r\n";
+        let text = "mode=bypass\r\nunlatch_silence_ms=7000\r\nstereo_upmix=1\r\n";
         let utf16 = |bom: bool, unit: fn(u16) -> [u8; 2]| -> Vec<u8> {
             let bom = if bom { "\u{feff}" } else { "" };
             format!("{bom}{text}")

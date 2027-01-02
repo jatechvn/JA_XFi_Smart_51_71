@@ -6,7 +6,7 @@
 
 **Bộ định tuyến âm thanh thông minh độ trễ 0 ms: 5.1 Legacy (`RL/RR` → `SL/SR`) ↔ 7.1 Native cho Creative SB X-Fi**
 
-![Version](https://img.shields.io/badge/version-1.2.4-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.3.0-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Language](https://img.shields.io/badge/language-Rust-EA580C?style=flat-square)
 ![Latency](https://img.shields.io/badge/latency-0%20ms-10B981?style=flat-square)
@@ -35,6 +35,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
 - **Phát hiện 7.1 Native hoặc 5.1 Hiện đại (`SL/SR` có tín hiệu thực ổn định):** hiện `Auto 7.1 Native` khi `RL/RR` cũng có tiếng, ngược lại hiện `Auto 5.1 Native`. Cả hai đều chốt chế độ passthrough 8 kênh độc lập, loại bỏ hoàn toàn DC offset, nhiễu nền nhỏ, tiếng click ngắn (< 10 ms) và mẫu `NaN/Inf`.
 - **Tự động nhả chốt (Unlatch):** tự quay về chế độ chuyển hướng sau khoảng thời gian im lặng tùy chỉnh (mặc định `2.5s`), khi chỉ còn tín hiệu 2.0 Stereo (`5s`), hoặc khi `RL/RR` có tiếng đủ `8s` mà `SL/SR` vẫn im (ví dụ sau khi đổi phim từ track 7.1 sang 5.1).
 - **2.0 Stereo & Bypass:** giữ nguyên từng bit gốc (bit-transparent, kể cả `-0.0`).
+- **2.0 → 7.1 (tùy chọn, mặc định tắt):** trải nhạc stereo ra đủ loa bằng chính CMSS-3D của Creative (phải đang bật trong bảng Creative). Hoạt động ở chế độ Auto và chỉ làm nguồn 2.0 trễ thêm khoảng 45 ms.
 
 ---
 
@@ -93,6 +94,22 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
   </tr>
 </table>
 
+### Trải nhạc 2.0 → 7.1 (CMSS-3D)
+
+<table>
+  <tr>
+    <th align="center">Chế độ Tối (English)</th>
+    <th align="center">Chế độ Sáng (English)</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/popup_dark_en_20upmix.png" alt="Trải nhạc 2.0 sang 7.1 CMSS-3D (Dark)" width="360"></td>
+    <td align="center"><img src="docs/screenshots/popup_light_en_20upmix.png" alt="Trải nhạc 2.0 sang 7.1 CMSS-3D (Light)" width="360"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>Nguồn stereo <code>FL/FR</code> được trải ra <code>FL/FR/FC/RL/RR/SL/SR</code> bằng chính CMSS-3D gốc của Creative (không đụng <code>LFE</code>). Bật/tắt bằng nút <strong>2.0 → 7.1</strong> ở chế độ Auto.</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## Tính năng nổi bật
@@ -102,6 +119,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
   - Chống nhận nhầm 7.1 do DC offset, bước nhảy DC kèm dither/ringing, xung glitch ngắn và mẫu `NaN`/`Inf`.
   - Soft-limit mượt khi tín hiệu `RL/RR` cộng chồng vào `SL/SR` vượt ngưỡng `±1.0`.
   - Bảo toàn bit tuyệt đối ở chế độ `2.0 Stereo` và `Bypass`; tích hợp thông tin phiên bản trong Properties của DLL.
+  - Tùy chọn **`2.0 → 7.1` CMSS-3D**: tự nạp CMSS-3D gốc của Creative trên luồng nền khi `FL/FR` có tiếng đủ `1s` và 6 kênh còn lại bằng đúng `0`; tiếng thông báo `< 3s` không làm ngắt nhạc; bộ giới hạn look-ahead chống vỡ tiếng do Center được tăng; chỉ thêm trễ ~`45 ms` với nguồn 2.0, phim 5.1/7.1 giữ nguyên không đổi.
 - **IPC Shared Memory v2 Lock-Free (`xfi_shared_ipc`)**
   - Giao tiếp giữa `audiodg.exe` và Tray App không cần quyền Admin qua `Global\JA_XFi_Smart_51_71_SHM_V2` với ACL Medium IL.
   - Đóng gói điều khiển vào 1 biến nguyên tử 64-bit (`AtomicU64`) chống xung đột cập nhật.
@@ -113,6 +131,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
   - Hỗ trợ 3 ngôn ngữ đầy đủ: **English**, **Tiếng Việt**, **简体中文** (tự nhận diện theo Windows hoặc chọn tay).
   - Biểu tượng khay hệ thống đổi chữ & màu trực quan theo trạng thái định tuyến thực tế.
   - Lưu cấu hình an toàn: chế độ chỉ đổi sau khi ghi xong `config.ini` nguyên tử; báo lỗi rõ ràng nếu không đọc/lưu được file.
+  - Tích hợp nút bật/tắt nhanh **`2.0 → 7.1`** và hiển thị mã lỗi hex nếu không dùng được CMSS-3D.
 - **Trình cài đặt & gỡ cài đặt All-in-One 2 bước an toàn**
   - Kiểm tra mã băm **SHA-256** của bộ cài **Equalizer APO 1.4.2 x64** trước khi cài im lặng.
   - Giữ nguyên filter cá nhân trong `config.txt` bằng khối đánh dấu riêng (hỗ trợ UTF-8, UTF-16 có BOM và ANSI).
@@ -136,7 +155,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
 
 ### Gói All-in-One (Khuyến nghị)
 
-1. Giải nén toàn bộ file **`JA_XFi_Smart_51_71_AllInOne_v1.2.4.zip`** vào một thư mục trên máy.
+1. Giải nén toàn bộ file **`JA_XFi_Smart_51_71_AllInOne_v1.3.0.zip`** vào một thư mục trên máy.
 2. Double-click vào **`Install_AllInOne.cmd`** từ **phiên Windows bình thường**.
    > **Lưu ý quan trọng:** **Không** chọn *"Run as administrator"*. Launcher sẽ tự giữ bước cấu hình HKCU autostart và mở Tray trong phiên người dùng của bạn, chỉ gọi UAC riêng cho bước cài đặt hệ thống.
 3. Chọn **Yes** khi Windows hỏi quyền UAC. Trình cài đặt sẽ tự động:
@@ -149,7 +168,7 @@ Khi cấu hình loa Windows ở chế độ **7.1 Surround (48 kHz)** trên Crea
    - Khởi động lại dịch vụ `Audiosrv` và mở Tray App ở quyền thường (Medium IL).
 4. Nếu có lỗi ở bước hệ thống, cửa sổ gốc sẽ hiển thị rõ nguyên nhân, cảnh báo và đường dẫn log trong `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
 
-> **Khi nâng cấp từ v1.2.1 trở về trước:** Bắt buộc cài **cả** DLL và Tray App từ cùng gói `v1.2.4`. Từ phiên bản `1.2.2` trở đi sử dụng **SHM v2**, không tương thích với `v1.2.1`.
+> **Khi nâng cấp từ v1.2.1 trở về trước:** Bắt buộc cài **cả** DLL và Tray App từ cùng gói `v1.3.0`. Từ phiên bản `1.2.2` trở đi sử dụng **SHM v2**, không tương thích với `v1.2.1`.
 
 ### Kiểm tra sau khi cài bằng file mẫu
 
@@ -170,8 +189,10 @@ Nếu gói có kèm thư mục `test_samples\`, hãy phát thử 2 file WAV khi 
   - **Thanh chọn chế độ:** `Auto`, `7.1 Native`, `5.1 → Side`, `Bypass`.
   - **Nút trên thanh tiêu đề:** Thông tin (`i` → About), Đổi giao diện Sáng/Tối, Đóng (`×`).
   - **Nút thời gian nhả chốt:** Chọn nhanh `1.5s`, `2.5s`, `5.0s`.
+  - **Nút `2.0 → 7.1`:** Bật/tắt trải nhạc stereo qua CMSS-3D của Creative (chế độ Auto).
 - **Click phải biểu tượng Tray:** Mở menu ngữ cảnh đầy đủ:
   - Chế độ định tuyến (`Auto (Thông minh)`, `Force 7.1 Native`, `Force 5.1 → Side`, `Bypass (Tắt tạm)`)
+  - Bật/tắt **2.0 → 7.1 (CMSS-3D)**
   - **Thời gian nhả chốt im lặng:** `1.5s`, `2.5s (Mặc định)`, `5.0s`
   - **Ngưỡng phát hiện tín hiệu:** `-60 dBFS (Ít nhạy)`, `-72 dBFS (Mặc định)`, `-84 dBFS (Rất nhạy)`
   - **Giao diện:** `Tự động (Windows)`, `Tối (Dark)`, `Sáng (Light)`
@@ -184,6 +205,7 @@ Nếu gói có kèm thư mục `test_samples\`, hãy phát thử 2 file WAV khi 
 | :---: | :---: | :--- | :--- |
 | **`A`** | Xám xanh (`#64748B`) | Idle / Standby | Chờ `audiodg.exe` hoặc chưa có luồng âm thanh |
 | **`2`** | Xanh dương (`#0066FF`) | 2.0 Stereo | Tín hiệu stereo truyền thẳng nguyên bit |
+| **`2`** | Xanh cyan (`#06B6D4`) | 2.0 → 7.1 | Nhạc stereo được CMSS-3D trải ra đủ loa |
 | **`5`** | Xanh ngọc (`#10B981`) | Auto 5.1→Side | Phát hiện 5.1 Legacy; đang chuyển hướng `RL/RR → SL/SR` |
 | **`5`** | Xanh cyan (`#06B6D4`) | Auto 5.1 Native | 5.1 chuẩn đã nằm sẵn ở `SL/SR`; giữ nguyên các kênh |
 | **`7`** | Xanh cyan (`#06B6D4`) | Auto 7.1 Native | `SL/SR` và `RL/RR` đều có tiếng; đang passthrough 8 kênh |
@@ -200,12 +222,14 @@ Nằm tại `C:\ProgramData\JA_XFi_Smart_51_71\config.ini` (hỗ trợ UTF-8, UT
 | `mode` | `auto` | `auto`, `force_71`, `force_51_side`, `bypass` | Chế độ định tuyến hiện hành |
 | `unlatch_silence_ms` | `2500` | `200` – `30000` (ms) | Thời gian im lặng trước khi nhả chốt 7.1 về chuyển hướng 5.1 |
 | `threshold_db_x10` | `-720` | `-1200` – `-120` (1/10 dBFS) | Ngưỡng phát hiện tín hiệu (`-720` tương ứng `-72.0 dBFS`) |
+| `stereo_upmix` | `0` | `0`, `1` | Phát nguồn 2.0 ra đủ loa 7.1 qua CMSS-3D |
 
 ```ini
 # JA_XFi_Smart_51_71 configuration
 mode=auto
 unlatch_silence_ms=2500
 threshold_db_x10=-720
+stereo_upmix=0
 ```
 
 > **Lưu ý:** Tùy chọn giao diện (`Theme`, `Language`) được lưu riêng cho từng tài khoản người dùng tại `HKCU\Software\JA_Tech\JA_XFi_Smart_51_71`.
@@ -232,6 +256,7 @@ Nếu muốn gỡ luôn Equalizer APO hoặc xóa `config.ini`, mở PowerShell 
 ### Khắc phục sự cố thường gặp
 
 - **Tray báo *"Chưa đổi được thiết lập"*:** Tài khoản hiện tại không có quyền ghi `C:\ProgramData\JA_XFi_Smart_51_71\config.ini` hoặc file đang bị chương trình khác khóa. Đóng chương trình đó và kiểm tra quyền file.
+- **Tính năng `2.0 → 7.1` (CMSS-3D) không chạy hoặc hiện mã lỗi hex:** Kiểm tra plugin đang ở chế độ **Auto** và **CMSS-3D** đã bật trong bảng điều khiển Creative. Tính năng chỉ thêm trễ ~`45 ms` cho nguồn 2.0 — tắt nút này nếu xem video 2.0 thấy lệch tiếng. Nếu CMSS-3D không nạp được, dòng dưới cùng của Popup sẽ hiện mã lỗi `0x...`.
 - **Trình gỡ không bỏ hook Equalizer APO:** Nếu hook được tạo bằng `DeviceSelector.exe` hoặc bản cũ, trình gỡ sẽ giữ nguyên để tránh làm hỏng cấu hình kèm cảnh báo. Mở `C:\Program Files\EqualizerAPO\DeviceSelector.exe`, bỏ chọn **Creative SB X-Fi Speakers** rồi khởi động lại máy.
 - **Filter cũ từng bị bản v1.2.1 ghi đè:** Trình cài từ v1.2.2 trở đi tự phát hiện filter nằm trong `config.txt.orig` và trả lại khi gỡ (nếu `config.txt` chưa bị sửa thủ công).
 - **Xem log cài/gỡ:** Kiểm tra thư mục `C:\Windows\Logs\JA_XFi_Smart_51_71\`.
@@ -268,7 +293,7 @@ flowchart LR
 JA_XFi_Smart_51_71/
 ├── crates/
 │   ├── shared-ipc/        # Layout SHM v2 lock-free, SDDL/ACL, codec config.ini
-│   ├── vst-dll/           # Bộ định tuyến VST 2.4, chống DC/nhiễu, kiểm thử ABI E2E
+│   ├── vst-dll/           # Bộ định tuyến VST 2.4, chống DC/nhiễu, tùy chọn CMSS-3D & limiter, kiểm thử ABI E2E
 │   ├── tray-app/          # Tray Win32, bảng 8 kênh, Dark/Light, EN/VI/ZH
 │   └── build-support/     # Helper biên dịch tài nguyên phiên bản Windows RC
 ├── scripts/
